@@ -1,0 +1,29 @@
+{
+  "$schema": "https://raw.githubusercontent.com/stablyai/orca/main/docs/schemas/plugins/orca-plugin.v2.schema.json",
+  "manifestVersion": 2,
+  "id": "agent-supervisor",
+  "name": "Orca Supervisor",
+  "version": "0.1.0",
+  "description": "在 Orca 内绑定主控会话，委派多 Agent 开发、监看工作区差异、逐项验收并在三轮纠偏后接管。",
+  "repository": "https://github.com/CodeFarmerier/Orca-Supervisor",
+  "engines": { "orca": ">=1.4.306" },
+  "pluginApi": 1,
+  "execution": "trusted-worker",
+  "main": "worker/main.mjs",
+  "contributes": {
+    "panels": [{
+      "id": "supervisor",
+      "title": "功能监督",
+      "icon": "activity",
+      "entry": "panel/index.html",
+      "whenHidden": "keep"
+    }],
+    "statusBarItems": [{ "id": "supervision", "icon": "activity", "text": "监督" }],
+    "events": [{ "on": "workspace.changed" }]
+  },
+  "capabilities": [
+    { "kind": "workspace:read" },
+    { "kind": "workspace:create" },
+    { "kind": "storage:own" }
+  ]
+}

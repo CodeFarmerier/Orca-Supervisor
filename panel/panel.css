@@ -1,0 +1,116 @@
+:root {
+  color-scheme: light dark;
+  --bg: var(--orca-background, light-dark(#f8fafb, #11181b));
+  --fg: var(--orca-foreground, light-dark(#1a343d, #e7f2f1));
+  --muted: var(--orca-muted-foreground, light-dark(#5a6a72, #a5b7bf));
+  --edge: var(--orca-border, light-dark(#d9e2e6, #34414b));
+  --quiet: color-mix(in srgb, var(--fg) 4%, var(--bg));
+  --hover: color-mix(in srgb, var(--fg) 8%, var(--bg));
+  --green: light-dark(#087364, #68d9be);
+  --amber: light-dark(#97510a, #ffbd67);
+  --red: light-dark(#aa3740, #ff9696);
+  --blue: light-dark(#365aa6, #99baff);
+  --purple: light-dark(#6747ad, #c7b0ff);
+  font: 13px/1.55 system-ui, "Microsoft YaHei", sans-serif;
+  background: var(--bg);
+  color: var(--fg);
+  overflow-wrap: anywhere;
+}
+* { box-sizing: border-box }
+[hidden] { display: none !important }
+body, h1, h2, h3, p, pre, dl, dd, ol { margin: 0 }
+body { padding: 12px; max-width: 1200px; margin-inline: auto }
+h1 { font-size: 15px; letter-spacing: -.3px }
+h2, h3 { font-size: 13px; font-weight: 650 }
+small, .muted { color: var(--muted); font-size: 12px }
+small { display: block }
+code, pre, time, .num { font-family: ui-monospace, Consolas, monospace; font-variant-numeric: tabular-nums }
+button, select, textarea, input { min-width: 0; font: inherit; color: inherit; border: 1px solid var(--edge); background: var(--bg); border-radius: 6px }
+button, select { cursor: pointer }
+button { padding: 5px 10px; line-height: 1.45; font-size: 12px; font-weight: 550 }
+button:not(:disabled):hover, summary:hover { background: var(--hover) }
+button:disabled, fieldset:disabled { opacity: .55; cursor: default }
+button.primary { color: white; background: #087668; border-color: transparent }
+button.primary:hover:not(:disabled) { background: #075b50 }
+button.danger { color: var(--red) }
+button.icon { display: grid; place-items: center; width: 30px; height: 30px; padding: 0 }
+button[aria-pressed=true] { color: var(--green); background: color-mix(in srgb, var(--green) 9%, var(--bg)); border-color: color-mix(in srgb, var(--green) 42%, var(--edge)) }
+button:focus-visible, input:focus, select:focus, textarea:focus, summary:focus-visible { outline: 2px solid var(--green); outline-offset: 1px }
+input, select, textarea { padding: 7px 8px; width: 100% }
+textarea { resize: vertical; min-height: 76px; display: block }
+input::placeholder, textarea::placeholder { color: var(--muted); opacity: .9 }
+fieldset { border: 0; padding: 0; margin: 0; min-width: 0 }
+label { display: grid; gap: 4px; font-size: 12px; font-weight: 550; min-width: 0 }
+label input, label select, label textarea { font-weight: 400; font-size: 13px }
+input[type=checkbox] { width: 15px; height: 15px; margin: 0 2px 0 0; accent-color: var(--green) }
+#filter { font-size: 12px; width: auto; padding: 4px }
+.stack { display: grid; gap: 10px; min-width: 0 }
+.row, .between, .actions { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; min-width: 0 }
+.between { justify-content: space-between }
+.grow { flex: 1 1 0; min-width: 0 }
+.brand { gap: 9px }
+.brand svg { color: var(--green); flex: 0 0 auto }
+.truncate { overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.box { min-width: 0; border: 1px solid var(--edge); border-radius: 9px }
+.pad { padding: 11px }
+details > summary { cursor: pointer; font-size: 12px; font-weight: 600; padding: 9px 10px; border-radius: 8px }
+details[open] > summary { border-bottom: 1px solid var(--edge); border-radius: 8px 8px 0 0 }
+summary .muted { margin-inline-start: 6px; font-weight: 400 }
+.message { background: color-mix(in srgb, var(--tone) 8%, var(--bg)); border-left: 3px solid var(--tone); padding: 8px 10px; white-space: pre-wrap; font-size: 12px; border-radius: 4px }
+.alert { --tone: var(--red) }
+.warn { --tone: var(--amber) }
+.active { --tone: var(--blue) }
+.review { --tone: var(--purple) }
+.ok { --tone: var(--green) }
+.quiet { --tone: var(--muted) }
+.badge { flex-shrink: 0; color: var(--tone); font-size: 11.5px; font-weight: 600; white-space: nowrap; padding: 2px 7px; border-radius: 4px; background: color-mix(in srgb, var(--tone) 10%, var(--bg)) }
+.badge::before { content: ""; display: inline-block; width: 5px; height: 5px; margin: 0 5px 2px 0; border-radius: 50%; background: currentColor }
+.summary { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; padding: 9px 0; background: var(--quiet) }
+.summary div { padding-inline: 10px; border-left: 1px solid var(--edge) }
+.summary div:first-child { border: 0 }
+.summary b { display: block; font-size: 16px; line-height: 1.4; font-variant-numeric: tabular-nums }
+.summary .ok b, .summary .warn b { color: var(--tone) }
+.workspace { display: grid; gap: 12px; align-items: start; min-width: 0 }
+.queue { display: grid; gap: 4px; max-height: min(36vh, 330px); overflow-y: auto; padding: 3px }
+.task { text-align: left; padding: 9px; display: grid; gap: 4px; min-width: 0 }
+.task strong { font-size: 13px; font-weight: 600 }
+.task[aria-pressed=true] { box-shadow: inset 3px 0 var(--green) }
+.task small { font-size: 11.5px; font-weight: 400 }
+.empty { padding: 22px 10px; text-align: center; color: var(--muted); background: var(--quiet); border-radius: 7px; font-size: 12px }
+.queue:empty { display: none }
+.detail h2 { font-size: 15px; line-height: 1.45 }
+.meter { display: flex; align-items: center; gap: 4px; color: var(--muted); font-size: 12px }
+.meter i { width: 18px; height: 4px; background: var(--edge); border-radius: 3px }
+.meter i.filled { background: var(--green) }
+nav { display: flex; overflow-x: auto; padding: 0 7px; border-block: 1px solid var(--edge); background: var(--quiet) }
+nav button, nav button[aria-pressed=true] { flex: 1 0 auto; border-radius: 0; background: transparent; border: 0; padding: 9px 7px; white-space: nowrap; color: var(--muted); border-bottom: 2px solid transparent }
+nav button[aria-pressed=true] { color: var(--green); border-bottom-color: var(--green) }
+.timeline { list-style: none; padding: 0 }
+.timeline li { position: relative; padding: 0 0 14px 18px; font-size: 12px; white-space: pre-wrap }
+.timeline li:not(:last-child)::before { content: ""; position: absolute; top: 9px; bottom: -8px; left: 4px; width: 1px; background: var(--edge) }
+.timeline li::after { content: ""; position: absolute; top: 6px; left: 1px; width: 7px; height: 7px; border-radius: 50%; background: var(--edge) }
+.timeline li:first-child::after { background: var(--green) }
+.timeline li:last-child { padding-bottom: 0 }
+time { display: block; color: var(--muted); font-size: 11px; margin-bottom: 2px }
+.text { white-space: pre-wrap; font-size: 12.5px; line-height: 1.65 }
+dl { font-size: 12px; display: grid; grid-template-columns: max-content 1fr; align-items: baseline; gap: 7px 12px }
+dt { color: var(--muted) }
+pre { max-height: min(70vh, 680px); overflow: auto; padding: 8px 0; background: var(--quiet); font-size: 12px; line-height: 1.65; border-radius: 6px; tab-size: 2 }
+pre > span { display: block; padding: 0 8px; white-space: pre-wrap; min-height: 1.65em }
+pre .add { color: var(--green); background: color-mix(in srgb, var(--green) 9%, var(--bg)) }
+pre .del { color: var(--red); background: color-mix(in srgb, var(--red) 9%, var(--bg)) }
+pre .hunk { color: var(--blue) }
+.break { word-break: break-all }
+@media (min-width: 710px) {
+  body { padding: 20px }
+  .workspace { grid-template-columns: minmax(245px, 34%) minmax(0, 1fr) }
+  .queue { max-height: 68vh }
+  .fields { grid-template-columns: repeat(2, minmax(0, 1fr)) }
+  .pad { padding: 15px }
+}
+@media (max-width: 295px) {
+  body { padding: 6px }
+  .summary div { padding-inline: 5px }
+  button { padding-inline: 7px }
+  .pad { padding: 8px }
+}

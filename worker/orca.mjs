@@ -1,0 +1,229 @@
+import { execFile } from 'node:child_process'
+import { randomUUID } from 'node:crypto'
+import { existsSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { setTimeout as delay } from 'node:timers/promises'
+
+const windows = process.platform === 'win32'
+const bundled = join(dirname(process.execPath), 'resources', 'bin', 'orca.exe')
+const cli = windows ? (existsSync(bundled) ? bundled : 'orca.exe') : 'orca'
+
+// Keep user input and messages out of the command interpreter, including on Windows.
+export function command(args, signal) {
+  return new Promise((resolve, reject) => {
+    execFile(cli, [...args, '--json'], {
+      timeout: 65_000, maxBuffer: 16 * 1024 * 1024, windowsHide: true, signal
+    }, (error, stdout) => {
+      if (error?.code === 'ENOENT') return reject(new Error('未找到 Orca CLI，请在 Orca 中安装命令行入口并重启。'))
+      let response
+      try { response = JSON.parse(stdout) }
+      catch { return reject(new Error('Orca 未返回可读回执，操作结果未知。请检查 CLI 版本、登录和宿主状态。')) }
+      // agent wait and stop can return an informative receipt with a non-zero exit status.
+      if (response.ok === true && response.result != null) return resolve(response.result)
+      const reason = response.error?.message || response.error?.code || '宿主未确认请求'
+      reject(new Error(String(reason).slice(0, 600)))
+    })
+  })
+}
+
+const session = id => id.replace(/^orca_session_id:/, '')
+const address = id => 'orca_session_id:' + session(id)
+
+export async function chats(root) {
+  const result = await command(['agent', 'list', '--worktree', 'path:' + root])
+  return result.agents
+    .filter(a => a.kind === 'chat' && a.orcaSessionId && a.agent && (!a.hostId || a.hostId === 'local'))
+    .map(a => ({ id: session(a.orcaSessionId), agent: a.agent, title: a.title || a.workspace, state: a.state }))
+}
+
+export function readWorkspace(root) {
+  return command(['worktree', 'show', '--worktree', 'path:' + root]).then(r => {
+    if (!r.worktree?.id || (r.worktree.hostId && r.worktree.hostId !== 'local')) throw new Error('只能使用本机 Orca 工作区。')
+    return r.worktree
+  })
+}
+
+function extract(entries, nonce) {
+  const marker = 'SUPERVISOR_' + nonce + ' '
+  for (const e of [...entries].reverse()) {
+    if (e.kind !== 'message' || e.role !== 'assistant' || e.shortened) continue
+    const line = e.text.split(/\r?\n/).map(t => t.trim()).find(t => t.startsWith(marker))
+    if (!line) continue
+    try {
+      const value = JSON.parse(line.slice(marker.length))
+      if (!value || Array.isArray(value) || typeof value !== 'object') break
+      return value
+    } catch { break }
+  }
+  throw new Error('主控未返回匹配的完整回执。请查看该 Chat，核实任务后再操作。')
+}
+
+// One in-flight prompt per coordinator. Independent dispatched workers continue concurrently.
+const lanes = new Map()
+export function ask(ctx, item, kind, prompt, beforeSend) {
+  const lead = item.lead
+  const previous = lanes.get(lead) ?? Promise.resolve()
+  const execute = async () => {
+    const signal = ctx.signal
+    signal.throwIfAborted()
+    if (beforeSend && !beforeSend()) return null
+    const binding = (await chats(ctx.root)).find(a => a.id === lead)
+    if (!binding || binding.agent !== item.leadAgent) throw new Error('原主控不在绑定工作区，请重新打开该 Chat。')
+    let op = item.pending
+    if (op && op.kind !== kind) throw new Error('上个主控请求尚未确认。')
+    if (!op) {
+      if (ctx.anchor && ctx.anchor.lead===lead) {
+        const history=await command(['agent','read',address(lead),'--limit','100'],signal)
+        if (!history.entries.some(e=>e.kind==='message' && e.role==='assistant' &&
+            e.text.includes('SUPERVISOR_'+ctx.anchor.nonce+' '))) {
+          throw new Error('原主控上下文不可确认。请核实 Chat 后重新保存同一主控配置，再重试。')
+        }
+      }
+      if (beforeSend && !beforeSend()) return null
+      const nonce = randomUUID()
+      op = item.pending = { kind, nonce, requestId: null }
+      if (kind==='launch') item.sentTicket=item.ticket
+      await ctx.save(item)
+      const msg = prompt + '\n本轮最终回复只写一行，按下列前缀加严格 JSON 对象，禁止 Markdown 换行或代码围栏。\nSUPERVISOR_' + nonce + ' <JSON>'
+      const sent = await command(['agent','send',address(lead),msg],signal)
+      if (sent.status !== 'accepted' || !sent.receipt?.requestId || session(sent.receipt.orcaSessionId) !== lead)
+        throw new Error('主控未确认收件。请检查原会话。')
+      op.requestId = sent.receipt.requestId
+      op.chat=sent.receipt.chat
+      await ctx.save(item)
+    }
+    if (!op.requestId) throw new Error('缺少原请求回执，禁止重复发送。请核实原会话。')
+    for (;;) {
+      const result = await command(['agent','wait',op.requestId,'--timeout','30'],signal)
+      if (result.requestId !== op.requestId || (result.orcaSessionId && session(result.orcaSessionId) !== lead))
+        throw new Error('主控会话或请求标识不一致。')
+      if (result.status === 'timed_out') {
+        if (result.blockedOn) throw new Error('主控正在等待用户审批或回答，请在原会话处理后点重试。')
+        await delay(350, undefined, {signal})
+        continue
+      }
+      if (result.status !== 'done' || result.outcome !== 'success' || result.turn !== 'own') {
+        if (result.status === 'done' || result.status === 'refused') item.pending = null
+        throw new Error('主控回合未独立完成（' + result.status + '），不能据此验收或重发。')
+      }
+      break
+    }
+    const transcript = await command(['agent','read',address(lead),'--limit','100'],signal)
+    if (session(transcript.orcaSessionId) !== lead || transcript.kind !== 'chat' || transcript.agent !== item.leadAgent)
+      throw new Error('无法将回执绑定到原主控。')
+    item.pending = null
+    const result=extract(transcript.entries, op.nonce)
+    if (!op.chat?.sessionId || !op.chat.epoch ||
+        (ctx.anchor?.lead===lead && (ctx.anchor.sessionId!==op.chat.sessionId || ctx.anchor.epoch!==op.chat.epoch)))
+      throw new Error('原 Chat 上下文已更换。请核对实际执行结果，再重新保存绑定。')
+    ctx.anchor={lead,nonce:op.nonce,sessionId:op.chat.sessionId,epoch:op.chat.epoch}
+    await ctx.save()
+    return result
+  }
+  const current = previous.then(execute,execute)
+  lanes.set(lead,current)
+  const cleanup = () => { if (lanes.get(lead) === current) lanes.delete(lead) }
+  current.then(cleanup,cleanup)
+  return current
+}
+
+export const settled = state => ['succeeded','failed','stopped','abandoned'].includes(state)
+const validId = s => typeof s === 'string' && /^[a-zA-Z0-9_-]{4,180}$/.test(s)
+
+export async function observe(job, id = job.dispatch.id) {
+  if (!validId(id)) throw new Error('无效的 Dispatch ID。')
+  const info = await command(['orchestration','worker-show','--dispatch',id,'--full'])
+  const { dispatch, worker, projection } = info
+  if (info.server || info.coordinatedFrom || dispatch?.id !== id || worker?.dispatchId !== id ||
+      worker.worktreeId !== job.worktreeId || worker.state === 'unsupervised' ||
+      !validId(dispatch.taskId) || !validId(dispatch.runId) ||
+      (job.dispatch && (dispatch.taskId !== job.dispatch.task || dispatch.runId !== job.dispatch.run)))
+    throw new Error('派工与本机工作区或任务不一致，未取得控制权。')
+  if (info.handedOnTo) throw new Error('该工作区已移交新派工，请检查最新执行者。')
+  const agent = projection?.provider?.id ?? worker.startOptions?.agent
+  if (agent !== job.worker || (worker.startOptions?.agent && worker.startOptions.agent!==job.worker))
+    throw new Error('执行 Agent 与指定角色不符，已停止自动操作。')
+  return info
+}
+
+export async function bindDispatch(job,id) {
+  const {dispatch,worker} = await observe(job,id)
+  const {tasks} = await command(['orchestration','task-list','--run',dispatch.runId,'--full'])
+  const row = tasks.find(t => t.id === dispatch.taskId)
+  if (!row || (row.task_title !== job.ticket && !row.spec?.includes(job.ticket)) ||
+      (row.dispatch_id && row.dispatch_id !== id))
+    throw new Error('派工未匹配本轮唯一标识 ' + job.ticket + '。请核对后重新关联。')
+  const handle=worker.agentTerminalHandle || dispatch.assigneeHandle || ''
+  const surface=/^(structworker_|orca_session_id:)/.test(handle)?'Chat':'终端或未确认'
+  return {id, task: dispatch.taskId, run: dispatch.runId, state: worker.state,surface}
+}
+
+// Only use per-response accounting. Context-window occupancy is not a billable total.
+export async function readUsage(id,signal) {
+  const result = await command(['orchestration','worker-read','--dispatch',id,
+    '--source','transcript','--limit','40','--full'],signal)
+  if (result.dispatchId!==id || result.source!=='transcript' || result.sourceExact===false) return null
+  const messages = result.transcript?.messages ?? []
+  const last = messages.findLast(m => m.role==='assistant' && m.usage)
+  if (!last) return null
+  const {inputTokens,outputTokens,cacheReadInputTokens=0,cacheCreationInputTokens=0}=last.usage
+  if (![inputTokens,outputTokens,cacheReadInputTokens,cacheCreationInputTokens].every(n => Number.isSafeInteger(n) && n>=0)) return null
+  return '最近一次有用量的执行回复 · 输入 '+inputTokens+' · 输出 '+outputTokens+
+    ' · 缓存读 '+cacheReadInputTokens+' · 缓存写 '+cacheCreationInputTokens
+}
+
+async function verifyExitGroup(ctx,job) {
+  const d=job.dispatch
+  const workers=[]
+  let cursor
+  do {
+    const args=['orchestration','worker-list','--run',d.run,'--limit','100','--full']
+    if (cursor) args.push('--cursor',cursor)
+    const result=await command(args,ctx.signal)
+    if (!result.page || result.partialHostErrors?.length || (result.page.hasMore && !result.page.nextCursor))
+      throw new Error('执行清单不完整，暂不能交接。')
+    workers.push(...result.workers)
+    cursor=result.page.hasMore ? result.page.nextCursor : null
+  } while(cursor)
+  const tasks=new Set([d.task])
+  for (let size=0;size!==tasks.size;) {
+    size=tasks.size
+    for (const w of workers) if (tasks.has(w.projection?.parent?.taskId)) tasks.add(w.taskId)
+  }
+  if (!workers.some(w=>w.dispatchId===d.id)) throw new Error('派工不在当前 Run 的执行清单中。')
+  for (const w of workers) {
+    if (!tasks.has(w.taskId) && w.projection?.workspace?.id!==job.worktreeId &&
+        w.resource?.worktreeId!==job.worktreeId) continue
+    if (w.projection?.liveness?.verdict!=='exited' || w.projection.stage?.backgroundWait)
+      throw new Error('工作区仍有未确认退出的执行者 '+w.dispatchId+'，暂不能交接。')
+  }
+  for (const id of d.helpers ?? []) {
+    const child=await command(['orchestration','worker-show','--dispatch',id,'--full'],ctx.signal)
+    if (child.projection?.liveness?.verdict!=='exited') throw new Error('仍有助手未确认退出。')
+  }
+}
+
+export async function retire(ctx, job) {
+  let info = await observe(job)
+  const d = job.dispatch
+  if (info.projection?.liveness?.verdict !== 'exited' && !d.stopRequested) {
+    const action = settled(info.worker.state) ? 'worker-release' : 'worker-stop'
+    d.stopRequested = true
+    await ctx.save(job)
+    const receipt = await command(['orchestration',action,'--dispatch',d.id,'--full'],ctx.signal)
+    if (receipt.dispatchId !== d.id) throw new Error('停止回执未匹配目标。')
+    d.helpers = (receipt.helpers ?? []).map(h => h.dispatchId)
+    d.stopConfirmed = !receipt.helperStopError && !receipt.helperWarning
+    await ctx.save(job)
+    if (!d.stopConfirmed) throw new Error('助手停止回执不完整，请在 Orca 中核实，再重试查询。')
+  }
+  for (let i=0; i<6; i++) {
+    if (d.stopRequested || i) info = await observe(job)
+    if (info.projection?.liveness?.verdict === 'exited' && !info.projection.stage?.backgroundWait) {
+      await verifyExitGroup(ctx,job)
+      return info.worker.state
+    }
+    await delay(1500,undefined,{signal:ctx.signal})
+  }
+  throw new Error('尚未证实执行者已退出，保留工作区。请在 Orca 查看派工状态后重试。')
+}

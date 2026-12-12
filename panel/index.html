@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Orca Supervisor</title>
+  <link rel="stylesheet" href="panel.css">
+  <script src="panel.js" defer></script>
+</head>
+<body class="stack">
+  <header class="row brand">
+    <svg width="30" height="30" viewBox="0 0 36 36" aria-hidden="true">
+      <path fill="currentColor" d="M4 16 Q13 3 29 10 L33 8 L30 17 Q22 32 8 27 L3 31 L5 22 Q18 24 25 15 Q14 20 4 16"/>
+      <path d="M9 12 Q18 11 21 14" stroke="var(--bg)" stroke-width="2.3" stroke-linecap="round" fill="none"/>
+    </svg>
+    <div class="grow">
+      <h1>Orca Supervisor</h1>
+      <small class="truncate" id="project">正在连接工作区…</small>
+    </div>
+    <button type="button" class="icon" id="refresh" title="刷新工作区与主控列表" aria-label="刷新工作区与主控列表">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" aria-hidden="true">
+        <path d="M21 4v6h-6m-12 10v-6h6M4 9a8.5 8.5 0 0 1 14-3l3 4M3 14l3 4a8.5 8.5 0 0 0 14-3"/>
+      </svg>
+    </button>
+  </header>
+  <p id="fault" class="message alert" role="alert" hidden></p>
+  <p id="notice" class="message active" role="status" hidden></p>
+  <main id="content" class="stack" hidden>
+    <details class="box" id="settings">
+      <summary>项目配置 <span id="binding" class="muted"></span></summary>
+      <form id="configForm">
+        <fieldset class="stack pad" id="configFields">
+          <div class="between">
+            <label class="row"><input type="checkbox" id="enabled">启用项目监督</label>
+            <button type="button" id="reload">刷新主控</button>
+          </div>
+          <label>主控会话
+            <select id="lead"></select>
+          </label>
+          <small id="agentHint"></small>
+          <div class="fields stack">
+            <label>执行 Agent
+              <input id="worker" type="text" list="workers" required autocomplete="off" placeholder="dsh">
+            </label>
+            <label>执行模型（可选）
+              <input id="model" type="text" autocomplete="off" placeholder="使用 Agent 默认模型">
+            </label>
+          </div>
+          <label>工作区策略
+            <select id="placement">
+              <option value="isolated">独立工作区 · 主控自主并发</option>
+              <option value="current">当前工作区 · 串行执行</option>
+            </select>
+          </label>
+          <small>沿用本机登录。首次开发后最多纠偏三轮，仍未通过时由主控接管该功能。</small>
+          <div class="row">
+            <button type="submit" class="primary" id="save">保存配置</button>
+            <button type="button" id="discard" hidden>放弃修改</button>
+          </div>
+        </fieldset>
+      </form>
+    </details>
+    <section class="summary box" aria-label="任务概览">
+      <div><small>执行中</small><b id="running">—</b></div>
+      <div class="warn"><small>需处理</small><b id="attention">—</b></div>
+      <div class="ok"><small>已验收</small><b id="accepted">—</b></div>
+    </section>
+    <form id="submitForm" class="stack">
+      <label>新需求
+        <textarea id="goal" rows="3" required placeholder="描述目标、允许修改的范围和验收条件"></textarea>
+      </label>
+      <div class="between">
+        <small id="submitHint" class="grow"></small>
+        <button type="submit" id="submit" class="primary" disabled>智能委派</button>
+      </div>
+    </form>
+    <div class="workspace">
+      <section aria-label="功能队列" class="stack">
+        <div class="between">
+          <h2 id="queueLabel">功能队列</h2>
+          <select id="filter" aria-label="筛选功能">
+            <option value="all">全部功能</option>
+            <option value="open">未结束</option>
+            <option value="attention">需处理</option>
+            <option value="history">历史记录</option>
+          </select>
+        </div>
+        <div id="queue" class="queue"></div>
+        <p class="empty" id="empty" hidden></p>
+      </section>
+      <section id="detail" class="box detail" aria-labelledby="jobName" hidden>
+        <div class="stack pad">
+          <div class="between">
+            <h2 id="jobName"></h2>
+            <span id="phase"></span>
+          </div>
+          <div class="between">
+            <span id="owner"></span>
+            <div class="meter" id="meter"></div>
+          </div>
+          <div id="reason" class="message warn" hidden></div>
+          <div id="actions" class="actions"></div>
+          <form id="confirmForm" class="stack message warn" hidden>
+            <p id="actionHint"></p>
+            <label id="newWorkerLabel">新执行 Agent
+              <input type="text" list="workers" id="newWorker" placeholder="输入 Agent ID" autocomplete="off">
+            </label>
+            <label id="dispatchLabel">已存在的 Dispatch ID
+              <input type="text" id="dispatchId" placeholder="只关联此功能对应的派工" autocomplete="off">
+            </label>
+            <div class="row">
+              <button type="submit" id="confirm"></button>
+              <button type="button" id="dismiss">返回</button>
+            </div>
+          </form>
+        </div>
+        <nav id="tabs" aria-label="功能详情">
+          <button type="button" data-view="history" aria-pressed="true">记录</button>
+          <button type="button" data-view="checks" aria-pressed="false">检查</button>
+          <button type="button" data-view="diff" aria-pressed="false">差异</button>
+          <button type="button" data-view="info" aria-pressed="false">详情</button>
+        </nav>
+        <div id="evidence" class="pad stack"></div>
+      </section>
+    </div>
+  </main>
+  <datalist id="workers">
+    <option value="dsh">DeepSeek Harness</option>
+    <option value="codex">Codex</option>
+    <option value="claude">Claude Code</option>
+    <option value="opencode">OpenCode</option>
+    <option value="gemini">Gemini</option>
+  </datalist>
+</body>
+</html>

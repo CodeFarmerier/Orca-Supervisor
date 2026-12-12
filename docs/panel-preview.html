@@ -1,0 +1,199 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Orca Supervisor · 监督面板交互稿</title>
+<style>
+:root{--ink:#192e36;--muted:#5c707a;--edge:#dce4e6;--teal:#087667;--navy:#102e35;--soft:#e5f5f0;--rust:#a65024;--cream:#fff0da;--blue:#3357a2;--violet:#634aaf}
+*{box-sizing:border-box}
+body{margin:0;background:#eef3f4;color:var(--ink);font:14px/1.65 "Segoe UI","Microsoft YaHei",sans-serif}
+button,select{color:inherit;font:inherit;cursor:pointer;background:white;border:1px solid #cfdbdf;border-radius:7px;padding:7px 13px;font-weight:500}
+button:hover:not(:disabled){border-color:var(--teal);background:#f0faf7;color:#095448}
+button:focus-visible,select:focus-visible{outline:3px solid #469bd9;outline-offset:2px}
+button:disabled{opacity:.46;cursor:default}
+button.primary{background:var(--teal);border-color:var(--teal);color:white;font-weight:600}
+button.primary:hover:not(:disabled){background:#095447;color:white}
+header{background:var(--navy);color:#fff}
+.head,main{max-width:1230px;margin:auto;padding:0 32px}
+.head,.row,.between,.buttons,.brand{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.head,.between{justify-content:space-between}
+.head{min-height:70px;padding-top:10px;padding-bottom:10px}
+.brand{font-size:19px;font-weight:650;letter-spacing:.1px}
+.brand svg{width:33px;height:33px}
+header span{color:#b1d9d1;font-size:13px}
+.demo{border:1px solid #507278;border-radius:5px;font-size:12px;padding:2px 9px;color:#d6efec}
+main{padding-top:27px;padding-bottom:28px}
+h1,h2,h3,p{margin:0}
+h1{font-size:24px;line-height:1.35}
+h2{font-size:19px}
+h3{font-size:14px}
+.muted,small{font-size:13px;color:var(--muted)}
+small{display:block}
+.summary{margin:18px 0 16px;display:grid;grid-template-columns:1.22fr 1fr 1fr 1fr;background:white;border:1px solid var(--edge);border-radius:12px}
+.stat{margin:17px 0;padding:0 23px;border-left:1px solid var(--edge)}
+.stat:first-child{border-left:none}
+.stat b{font-size:18px;font-weight:650}
+.stat small{margin-bottom:3px}
+.progress{height:5px;background:#e7edef;border-radius:4px;margin-top:8px;overflow:hidden}
+.progress div{background:var(--teal);height:100%;transition:width .2s}
+.grid{display:grid;grid-template-columns:minmax(262px,31%) 1fr;gap:16px;align-items:start}
+.box{background:#fff;min-width:0;border:1px solid var(--edge);border-radius:12px;overflow:hidden}
+.pad{padding:19px 22px}
+.queue{padding:16px 10px 10px}
+.queue>.between{padding:0 10px 12px}
+.task{display:block;text-align:left;width:100%;padding:13px 12px;margin-bottom:4px;border:1px solid transparent;border-radius:8px}
+.task[aria-pressed=true]{background:#edf8f4;border-color:#8bc8b9;box-shadow:inset 3px 0 var(--teal);color:#123f37}
+.task small{margin-top:5px}
+.task strong{font-size:14px}
+.chip{display:inline-flex;align-items:center;padding:2px 8px;font-size:12px;border-radius:5px;white-space:nowrap;gap:5px;background:#edf1f3;color:#526774}
+.chip:before{content:'';width:6px;height:6px;border-radius:50%;background:currentColor}
+.work{background:#eaf0ff;color:var(--blue)}
+.done{background:var(--soft);color:var(--teal)}
+.warn{background:var(--cream);color:var(--rust)}
+.fix{background:#efeaff;color:var(--violet)}
+.rule{border-top:1px solid var(--edge);margin:12px 8px 1px;padding:15px 3px 5px}
+.rule p{margin:6px 0 10px}
+.meta{margin-top:5px;color:var(--muted);font-size:13px;overflow-wrap:anywhere}
+.mono,code,pre{font-family:Consolas,"Microsoft YaHei",monospace}
+.rounds{display:grid;grid-template-columns:repeat(5,1fr);gap:5px;margin:18px 0 16px}
+.stage{font-size:12px;color:var(--muted);padding-top:7px;text-align:center;border-top:5px solid #e3ebed}
+.stage.past{border-color:#9ccbc1;color:#366760}
+.stage.now{border-color:var(--teal);color:var(--teal);font-weight:700}
+.stage.alert{border-color:#d89736;color:#924719;font-weight:700}
+.hint{padding:13px 15px;border-radius:8px;background:#f0f6f6;overflow-wrap:anywhere}
+.hint.attn{background:#fff5e6}
+.hint p{font-size:13px;color:#465b65;margin-top:3px}
+.buttons{margin-top:14px;gap:8px}
+.buttons button{font-size:13px}
+nav{display:flex;border-block:1px solid var(--edge);padding:0 18px;gap:10px;background:#fbfcfc}
+nav button{padding:11px 9px;border-radius:0;border:0;border-bottom:2px solid transparent;background:none;color:var(--muted);font-size:13px}
+nav button[aria-pressed=true]{color:var(--teal);border-bottom-color:var(--teal);font-weight:700}
+.entry{display:grid;grid-template-columns:26px 1fr;gap:6px;position:relative;padding:0 0 13px}
+.entry:last-child{padding:0}
+.entry:not(:last-child):before{content:'';position:absolute;left:10px;top:22px;bottom:0;border-left:1px solid var(--edge)}
+.index{font:12px/22px Consolas,monospace;border-radius:50%;text-align:center;width:22px;height:22px;background:#ecf1f3;color:#48616d}
+.entry:first-child .index{background:var(--teal);color:white}
+.entry b{font-size:14px;font-weight:600}
+.line{padding:10px 0;border-bottom:1px solid #ecf0f1}
+.line:last-child{border-bottom:0}
+pre{background:#142f38;color:#daebef;padding:15px;border-radius:6px;white-space:pre-wrap;overflow-wrap:anywhere;font-size:13px}
+.add{color:#93e2bc}.removed{color:#ffb4a1}
+footer{padding-top:13px;color:var(--muted);font-size:12px}
+@media(max-width:850px){.head,main{padding-left:16px;padding-right:16px}.grid{grid-template-columns:1fr}.queue{display:grid;grid-template-columns:1fr 1fr;gap:4px}.queue>.between,.rule{grid-column:1/-1}.rule{margin-top:5px}.stat{padding:0 12px}.stat b{font-size:15px}.task{padding:10px}.pad{padding:16px}}
+@media(max-width:590px){.summary{grid-template-columns:1fr 1fr}.stat{margin:10px 0}.stat:nth-child(3){border:0}.head span:not(.demo){display:none}.brand{font-size:16px}.head{min-height:54px}main{padding-top:16px}h1{font-size:20px}.task .between{display:block}.task small{font-size:12px}.task strong{display:block;margin-bottom:4px}.rule p{margin:4px 0}.queue{padding:12px 6px 5px}.pad{padding:13px}nav{padding:0 10px;gap:5px}nav button{padding:11px 6px}.stage{font-size:11px}.buttons button{padding:7px 9px}.hint{padding:11px}}
+</style>
+</head>
+<body>
+<header><div class="head"><div class="brand"><svg viewBox="0 0 36 36" fill="none" aria-hidden="true"><path d="M4 16 Q13 3 29 10 L33 8 L30 17 Q22 32 8 27 L3 31 L5 22 Q18 24 25 15 Q14 20 4 16" fill="#76dcca"/><path d="M9 12 Q18 11 21 14" stroke="white" stroke-width="2.3" stroke-linecap="round"/></svg>Orca Supervisor <span> /　功能监督</span></div><span class="demo">离线交互稿 · 模拟数据</span></div></header>
+<main>
+<div class="between"><div><h1>账户中心</h1><div class="meta">Flutter 示例项目　 /　 本机 Chat　 /　 智能委派</div></div><button data-act="reset">重置演示</button></div>
+<div class="summary" id="summary"></div>
+<div class="grid"><aside class="box queue" id="queue" aria-label="功能队列"></aside><section class="box" aria-label="当前功能">
+<div class="pad" id="detail" aria-live="polite"></div>
+<nav id="tabs" aria-label="查看证据"></nav><div class="pad" id="evidence"></div>
+</section></div>
+<footer>离线设计演示，不连接 Orca 或模型，不读写项目文件。模拟事件只保存在当前页面。用量未提供。</footer>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+const states={work:['执行中','work'],revise:['纠偏中','fix'],hold:['已暂停',''],stopping:['等待退出','warn'],unknown:['停止未确认','warn'],take:['主控接管','fix'],done:['已验收','done'],wait:['待依赖',''],cancel:['已终止','']};
+const tabs=['监督记录','检查结果','代码差异','委派规则'];
+let jobs,selected,tab;
+function job(title,area,file,goal,problem,minus,plus,mode='work'){
+ return {title,area,file,goal,problem,minus,plus,mode,round:0,owner:'DSH',logs:mode==='wait'?[['等待依赖','前置功能验收后由 Codex 重新评估。']]:[['Codex 制定验收标准',goal],['委派给 DSH','已分配独立会话和文件范围。']]};
+}
+function reset(){
+ jobs=[
+ job('验证码倒计时','login','resend_button.dart','倒计时内禁止重复发送，结束后恢复按钮。','剩余 1 秒时按钮提前可用，边界用例未通过。','final enabled = left <= 1;','final enabled = left == 0;'),
+ job('头像加载失败占位','profile','avatar.dart','沿用项目头像组件，失败时显示默认图。','离线状态下没有显示占位图。','return Image.network(url);','return UserAvatar(url: url);'),
+ job('登录页集成','session','login.dart','复用倒计时按钮，通过重复点击测试。','登录页仍然使用旧按钮。','return TextButton(onPressed: send, child: label);','return ResendButton(onSend: send);','wait'),
+ job('手机号输入校验','phone','validator.dart','清除首尾空格后校验手机号。','未处理输入两端的空格。','return checkPhone(raw);','return checkPhone(raw.trim());','done')
+ ];
+ jobs[3].logs.push(['Codex 验收通过','范围、风格和测试均通过。']);
+ selected=0;tab=0;draw();
+}
+function chip(j){const [s,c]=states[j.mode];return '<span class="chip '+c+'">'+s+'</span>'}
+function button(act,label,primary=false){return '<button data-act="'+act+'" class="'+(primary?'primary':'')+'">'+label+'</button>'}
+function detail(j){
+ let title='',desc='',controls='',m=j.mode;
+ if(m==='work'||m==='revise'){
+ title=j.round?'正在执行第 '+j.round+' 轮纠偏':'首轮开发 · DSH 正在执行';
+ desc=j.round===3?'这是最后一轮纠偏。若本轮通过，就无需接管。':j.goal;
+ controls=button('fail','模拟验收未通过',true)+button('pass','模拟验收通过')+button('pause','暂停')+button('stop','立即接管')+button('cancel','终止');
+ }else if(m==='hold'){
+ title='已暂停派工，DSH 已确认暂停';desc='可继续当前轮次，纠偏次数保持不变。';controls=button('resume','恢复执行',true)+button('stop','立即接管')+button('cancel','终止');
+ }else if(m==='stopping'||m==='unknown'){
+ title=m==='unknown'?'无法确认退出，主控暂不写入':'已冻结派工，等待 DSH 退出';
+ desc='核对本功能最新派工和可写助手。其他功能继续运行。';
+ controls=button('confirm','模拟确认全部退出',true)+(m==='stopping'?button('unknown','模拟停止未确认'):'');
+ }else if(m==='take'){
+ title='原 Codex 主控正在接管';desc='已确认工作区可写及相关执行者退出，保留有效改动。';controls=button('pass','模拟接管后验收通过',true)+button('blocked','模拟仍有阻塞');
+ }else if(m==='blocked'){
+ title='接管后仍有阻塞';desc='保留改动和失败证据，等待处理。';controls=button('continue','模拟阻塞已解除',true);
+ }else if(m==='wait'){title='等待验证码倒计时通过验收';desc='满足依赖后，主控会重新选择执行者。';controls=button('first','查看前置功能',true)}
+ else if(m==='done'){title='验收完成';desc='保留本次历史，后续功能独立计数。';if(selected===0)controls=button('next','查看下一功能',true)}
+ else{title='已终止';desc='已停止后续派工，保留工作区与记录。'}
+ const bars=['初次开发','纠偏 1','纠偏 2','纠偏 3','主控接管'].map((s,i)=>{
+ const active=j.owner==='Codex'?4:j.round;
+ let css=i<=j.round&&i<active?'past':'';
+ if(i===active)css=['stopping','unknown'].includes(m)?'alert':m==='done'?'past':'now';
+ return '<span class="stage '+css+'">'+s+'</span>'}).join('');
+ $('detail').innerHTML='<div class="between"><h2>'+j.title+'</h2>'+chip(j)+'</div><div class="meta mono">worktree / '+j.area+'　·　'+(m==='wait'?'尚未分配':j.owner+'　·　纠偏 '+j.round+' / 3')+'</div>'+
+ (m==='wait'?'\x3cbr>':'<div class="rounds">'+bars+'</div>')+'<div class="hint '+(['stopping','unknown','blocked'].includes(m)?'attn':'')+'"><b>'+title+'</b><p>'+desc+'</p></div><div class="buttons">'+controls+'</div>';
+}
+function escapeCode(s){return s.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;')}
+function evidence(j){
+ $('tabs').innerHTML=tabs.map((t,k)=>'<button data-tab="'+k+'" aria-pressed="'+(k===tab)+'">'+t+'</button>').join('');
+ let body='';
+ if(tab===0) body=j.logs.map(([name,note],i)=>'<div class="entry"><div class="index">'+(i+1)+'</div><div><b>'+name+'</b><small>'+note+'</small></div></div>').reverse().join('');
+ if(tab===1){
+ const done=j.mode==='done', tested=j.round>0||j.mode==='blocked'||j.failed;
+ const results=['文件范围','项目约定与格式','功能测试','Codex 验收'];
+ body='<p class="muted">'+j.goal+'</p>'+results.map((n,i)=>'<div class="between line"><span>'+n+'</span>'+(done||tested&&i<2?'<span class="chip done">通过</span>':tested?'<span class="chip warn">上轮未通过</span>':'<span class="chip">待验证</span>')+'</div>').join('');
+ if(tested&&!done)body+='<div class="hint attn">'+j.problem+'</div>';
+ }
+ if(tab===2) body=j.mode==='wait'?'等待派工，暂时没有文件变化。':'<div class="between"><code>lib/'+j.area+'/'+j.file+'</code><span class="muted">预期修复示例</span></div><pre><span class="removed">− '+escapeCode(j.minus)+'</span>\n<span class="add">+ '+escapeCode(j.plus)+'</span></pre><p class="muted">仅用于说明差异视图，代码片段不代表当前验收结果。</p>';
+ if(tab===3)body=[['主控与执行者','Codex Chat → 官方 DSH'],['并发数量','主控自主决定，无插件上限'],['纠偏额度','首轮后允许修复 3 次'],['写入控制','变更后检测 · 同一文件单写'],['项目规则','AGENTS.md、相邻实现与测试'],['交付','保留工作区，手动决定是否提交']].map(r=>'<div class="between line"><span>'+r[0]+'</span><b>'+r[1]+'</b></div>').join('');
+ $('evidence').innerHTML=body;
+}
+function draw(){
+ const done=jobs.filter(j=>j.mode==='done').length;
+ const active=jobs.filter(j=>['work','revise','take'].includes(j.mode)).length;
+ $('summary').innerHTML='<div class="stat"><small>已验收功能</small><b>'+done+' / '+jobs.length+'</b><div class="progress"><div style="width:'+100*done/jobs.length+'%"></div></div></div><div class="stat"><small>主控会话</small><b>Codex Chat</b></div><div class="stat"><small>默认执行者</small><b>DeepSeek Harness</b></div><div class="stat"><small>执行中 · 并发自主</small><b>'+active+' 项功能</b></div>';
+ $('queue').innerHTML='<div class="between"><h3>功能队列</h3><span class="muted">共 '+jobs.length+' 项</span></div>'+jobs.map((j,i)=>'<button class="task" aria-pressed="'+(selected===i)+'" data-job="'+i+'"><div class="between"><strong>'+j.title+'</strong>'+chip(j)+'</div><small>'+(j.mode==='wait'?'等待前置验收':j.owner+'　·　纠偏 '+j.round+' / 3')+'</small></button>').join('')+'<div class="rule"><h3>试一遍自动接管</h3><p class="muted">选择验证码倒计时，连续模拟四次验收未通过。先观察三轮纠偏，再确认退出并完成接管。</p><small>切换左侧功能可对比不同任务的计数。</small></div>';
+ detail(jobs[selected]);evidence(jobs[selected]);
+}
+states.blocked=['等待处理','warn'];
+document.addEventListener('click',event=>{
+ const el=event.target.closest('button');if(!el)return;
+ const {job,tab:which,act}=el.dataset;
+ if(job!==undefined){selected=Number(job);tab=0;draw();return}
+ if(which!==undefined){tab=Number(which);evidence(jobs[selected]);return}
+ if(act==='reset'){reset();return}
+ const j=jobs[selected];
+ const log=(t,s)=>j.logs.push([t,s]);tab=0;
+ switch(act){
+ case 'fail':
+ j.failed=true;log((j.round?'纠偏 '+j.round:'首轮')+' 验收未通过',j.problem);
+ if(j.round<3){j.round++;j.mode='revise';log('已发出第 '+j.round+' 轮纠偏','DSH 沿用本功能的工作区，重新处理失败项。')}
+ else{j.mode='stopping';log('本功能已用完纠偏额度','已请求结束写入，等待确认后交给原主控。')}break;
+ case 'pause':j.resume=j.mode;j.mode='hold';log('模拟暂停已确认','当前执行者已进入等待，没有在途写入。');break;
+ case 'resume':j.mode=j.resume;log('DSH 恢复执行','轮次保持不变。');break;
+ case 'stop':j.mode='stopping';log('手动请求接管','冻结本功能，等待相关写入者退出。');break;
+ case 'unknown':j.mode='unknown';log('未获得退出证明','继续等待，不重复启动执行者。');break;
+ case 'confirm':j.mode='take';j.owner='Codex';log('已交给原 Codex 主控','DSH 及助手已退出，主控有权在原工作区写入。');break;
+ case 'blocked':j.mode='blocked';log('主控报告阻塞','保留现场，等待处理。');break;
+ case 'continue':j.mode='take';log('主控继续处理','阻塞已解除，不重复委派。');break;
+ case 'cancel':j.mode='cancel';log('模拟终止已确认','写入已结束，保留现有改动。');break;
+ case 'first':selected=0;break;
+ case 'next':selected=2;break;
+ case 'pass':
+ j.mode='done';log('Codex 验收通过','变更范围、风格与功能测试均已核实。');
+ if(selected===0&&jobs[2].mode==='wait'){jobs[2].mode='work';jobs[2].logs.push(['前置功能已通过','已确认能够读取验收版本。'],['恢复智能委派','主控选择 DSH，纠偏从 0 开始。']);log('登录页集成已开始','新功能由 DSH 执行，独立计数。')}break;
+ }
+ draw();
+});
+reset();
+</script>
+</body>
+</html>
