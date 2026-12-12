@@ -1,23 +1,24 @@
 import { createHash } from 'node:crypto'
 import { inspectRoot, inspect, redact } from './evidence.mjs'
-import { chats } from './orca.mjs'
-import { required, selector } from './protocol.mjs'
+import { chats, openChat } from './orca.mjs'
+import { installedAgents, modelsFor, selection } from './catalog.mjs'
+import { required } from './protocol.mjs'
 import { action, schedule, submit } from './engine.mjs'
 
-const defaults = { enabled:false, lead:'', worker:'dsh', model:'', isolated:true }
+const defaults = { enabled:false, lead:'', worker:'', model:'', isolated:true }
 let lifetime
 const finished = j => ['done','cancelled'].includes(j.phase)
 const keyOf = id => 'sv.'+createHash('sha256').update(id).digest('hex').slice(0,32)
 
 function view(job) {
   const {id,title,goal,phase,owner,round,workspace,scope,reason,events,evidence,usage,updatedAt,needsDispatch}=job
-  return {id,title,goal,phase,owner,round,workspace,scope,reason,events,evidence,usage,updatedAt,
+  return {id,title,goal,phase,owner,round,workspace,scope,reason,events,evidence,usage,updatedAt,worker:job.worker,model:job.model,
     needsDispatch:Boolean(needsDispatch),canReassign:job.step==='launch' && !job.pending && !job.dispatch && !needsDispatch && !job.intent}
 }
 
 function snapshot(ctx) {
-  if (!ctx) return {workspace:null,agents:[],jobs:[],busy:false,error:null,config:defaults}
-  const {id,root,name,agents,config,busy,error}=ctx
+  if (!ctx) return {workspace:null,agents:[],installed:[],catalogError:null,catalogVersion:0,jobs:[],busy:false,error:null,config:defaults}
+  const {id,root,name,agents,installed,catalogError,catalogVersion,config,busy,error}=ctx
   const jobs=ctx.jobs.map(view)
   // Orca limits a panel reply to 1 MiB. Large histories are loaded on selection.
   if (Buffer.byteLength(JSON.stringify(jobs))>700_000) {
@@ -30,9 +31,10 @@ function snapshot(ctx) {
       j.reason=''
       j.workspace=''
       j.usage=null
+      j.model=''
     }
   }
-  return {workspace:{id,path:root,name},agents,config,busy,error:error || ctx.plan?.error || null,jobs,
+  return {workspace:{id,path:root,name},agents,installed,catalogError,catalogVersion,config,busy,error:error || ctx.plan?.error || null,jobs,
     plan:ctx.plan ? {id:ctx.plan.id,goal:ctx.plan.goal,pending:Boolean(ctx.plan.pending)} : null,
     completedPlan:ctx.completedPlan || null}
 }
@@ -82,7 +84,8 @@ function workspace(orca, info, signal, history) {
     },150)
   }
   const ctx={id:info.id,name:info.name,root:info.path,branch:info.branch,projectId:info.projectId,
-    agents:[],config:{...defaults},jobs:[],busy:false,error:null,signal,call,notify}
+    agents:[],installed:[],catalogVersion:0,catalogError:null,catalogs:new Map(),
+    config:{...defaults},jobs:[],busy:false,error:null,signal,call,notify}
   ctx.checkOwner=path=>{
     for (const [owner,other] of history) {
       if (owner!==key && other.jobs.some(j=>!finished(j) && j.workspace===path))
@@ -148,19 +151,19 @@ function workspace(orca, info, signal, history) {
     return ctx
   }
   ctx.refresh=async()=>{
-    try {
-      ctx.agents=await chats(ctx.root)
-      ctx.error=null
-    } catch(error) {
-      ctx.agents=[]
-      ctx.error=redact(error.message)
-    }
+    const [open,installed]=await Promise.allSettled([chats(ctx.root,signal),installedAgents(ctx.root,signal)])
+    ctx.agents=open.status==='fulfilled' ? open.value : []
+    ctx.error=open.status==='rejected' ? redact(open.reason.message) : null
+    ctx.installed=installed.status==='fulfilled' ? installed.value : []
+    ctx.catalogError=installed.status==='rejected' ? '无法读取 Orca Agent 列表。'+redact(installed.reason.message) : null
+    ctx.catalogs=new Map()
+    ctx.catalogVersion++
     return ctx
   }
   return ctx
 }
 
-async function configure(ctx,params) {
+async function configure(ctx,params,choice) {
   if (ctx.busy) throw new Error('请等待规划完成。')
   const enabled=params.enabled===true
   const lead=ctx.agents.find(a=>a.id===params.lead)
@@ -171,8 +174,8 @@ async function configure(ctx,params) {
   if (unfinished && (!enabled || params.lead!==previous.lead))
     throw new Error('请先结束所有未完成的功能，再停用或更换主控。')
   ctx.config={enabled,lead:lead?.id || '',leadAgent:lead?.agent || '',
-    worker:selector(params.worker),model:selector(params.model,true),isolated:params.isolated!==false}
-  ctx.anchor=null
+    worker:choice?.agent ?? previous.worker,model:choice?.model ?? previous.model,isolated:params.isolated!==false}
+  if (!enabled || previous.lead!==lead.id || ctx.jobs.some(j=>j.phase==='blocked') || ctx.plan?.error) ctx.anchor=null
   try { await ctx.save() }
   catch (error) {ctx.config=previous;ctx.anchor=previousAnchor;throw error}
   schedule(ctx)
@@ -213,7 +216,7 @@ export default function activate(orca) {
   }
 
   orca.events.on('workspace.changed',()=>orca.panels.post('changed',{}))
-  for (const method of ['state','refresh','configure','submit','dismissPlan','action','diff','detail']) {
+  for (const method of ['state','refresh','models','openLead','configure','submit','dismissPlan','action','diff','detail']) {
     orca.panels.handle(method,async (params={})=>{
       if (method==='state' || method==='refresh') {
         try { return snapshot(await current(method==='refresh')) }
@@ -222,6 +225,12 @@ export default function activate(orca) {
       const ctx=await current()
       if (!ctx) throw new Error('请先打开工作区。')
       if (params.workspaceId!==ctx.id) throw new Error('工作区已切换，请刷新确认。')
+      if (method==='models') {
+        if (params.jobId==null) return modelsFor(ctx,params.agent)
+        const job=ctx.jobs.find(j=>j.id===params.jobId && !finished(j))
+        if (!job) throw new Error('找不到当前工作区的活动功能。')
+        return modelsFor(ctx,params.agent,job.workspace || ctx.root)
+      }
       if (method==='detail') {
         const job=ctx.jobs.find(j=>j.id===params.id)
         if (!job) throw new Error('任务已不在当前工作区。')
@@ -234,10 +243,49 @@ export default function activate(orca) {
         const changed=job.evidence && result.fingerprint!==job.evidence.fingerprint
         return {diff:(changed?'工作区已变化，下方为实时差异，可能包含后续任务的修改。\n':'')+result.diff}
       }
+      // Provider discovery can take a while. Keep pause and stop available
+      // during discovery and recheck the user's context before any mutation.
+      const config=ctx.config
+      const version=ctx.catalogVersion
+      let choice
+      if (method==='openLead') choice=await selection(ctx,params.agent,params.model,ctx.root,'lead')
+      if (method==='submit') choice=await selection(ctx,config.worker,config.model)
+      if (method==='configure' && params.enabled===true) choice=await selection(ctx,params.worker,params.model)
+      if (method==='action' && params.action==='reassign') {
+        const job=ctx.jobs.find(j=>j.id===params.id && !finished(j))
+        if (!job) throw new Error('找不到当前工作区的活动功能。')
+        choice=await selection(ctx,params.worker,params.model,job.workspace || ctx.root)
+      }
+      if (choice) {
+        const focus=await orca.host.call('workspace.readContext',{})
+        if (focus?.workspaceId!==ctx.id || config!==ctx.config || version!==ctx.catalogVersion)
+          throw new Error('工作区或模型配置已变化，请重新确认。')
+      }
       if (locks.has(ctx.id)) throw new Error('正在保存上一项操作，请稍后再试。')
       locks.set(ctx.id,true)
       try {
-        if (method==='configure') await configure(ctx,params)
+        if (method==='openLead') {
+          if (ctx.busy || ctx.plan?.pending || ctx.jobs.some(j=>!finished(j)))
+            throw new Error('当前仍有未完成的工作，请沿用原主控。')
+          try {
+            const opened=await openChat(ctx.root,choice.agent,choice.model,ctx.signal)
+            ctx.agents=opened.agents
+            ctx.error=opened.warning
+            return {...snapshot(ctx),openedLead:opened.id}
+          } catch (error) {
+            // Keep an unconfirmed session ID visible across workspace events.
+            ctx.error=redact(error.message)
+            if (error.code==='agent_launch_surface_unavailable') {
+              // "agent installed" has no Chat capability flag. Only an
+              // explicit host refusal rules it out until the next refresh.
+              const agent=ctx.installed.find(item=>item.id===choice.agent)
+              if (agent) agent.chatUnavailable=ctx.error
+              return snapshot(ctx)
+            }
+            throw error
+          } finally { ctx.notify() }
+        }
+        if (method==='configure') await configure(ctx,params,choice)
         if (method==='submit') submit(ctx,required(params.goal,'需求',8000))
         if (method==='dismissPlan') {
           if (ctx.busy || !ctx.plan || ctx.plan.id!==params.id) throw new Error('规划状态已改变，请刷新。')
@@ -247,7 +295,7 @@ export default function activate(orca) {
           catch (error) { ctx.plan=previous; throw error }
           schedule(ctx)
         }
-        if (method==='action') await action(ctx,params)
+        if (method==='action') await action(ctx,params,choice)
         return snapshot(ctx)
       } finally { locks.delete(ctx.id) }
     })

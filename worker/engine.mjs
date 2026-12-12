@@ -1,11 +1,13 @@
 import { randomUUID } from 'node:crypto'
 import { setTimeout as delay } from 'node:timers/promises'
 import { inspectRoot, capture, inspect, watchRoot, snapshotId, redact } from './evidence.mjs'
+import { selection } from './catalog.mjs'
 import { ask, canInspect, observe, bindDispatch, readWorkspace, readUsage, retire, settled } from './orca.mjs'
-import { required, selector, planPrompt, parsePlan, launchPrompt, progressPrompt, reviewPrompt, overlaps } from './protocol.mjs'
+import { required, planPrompt, parsePlan, launchPrompt, progressPrompt, reviewPrompt, overlaps } from './protocol.mjs'
 
 const terminal = j => ['done','cancelled'].includes(j.phase)
 const running = new WeakSet()
+const skipDiscovery = new WeakMap()
 const now = () => new Date().toISOString()
 const unsafe = proof => proof.checks.some(c=>c.status==='fail' && ['HEAD','合并冲突','子模块'].includes(c.name))
 const reserved = j => Boolean(j.dispatch || j.pending || j.needsDispatch)
@@ -165,6 +167,17 @@ async function launch(ctx,j) {
   // A missing response might mean the agent started. Never start the same job twice.
   let reply
   try {
+    // The isolated checkout can have a different provider configuration.
+    // A previous launch may already have started and must only be reconciled.
+    if (!j.pending && j.intent) return
+    if (!j.pending && j.model) {
+      // Stop waiting promptly on user intervention. Other pickers can still
+      // use the same read-only catalog request.
+      const interrupted=new Promise(resolve=>skipDiscovery.set(j,resolve))
+      try { await Promise.race([selection(ctx,j.worker,j.model,j.workspace),interrupted]) }
+      finally { skipDiscovery.delete(j) }
+      if (j.intent) return
+    }
     reply = await ask(ctx,j,'launch',launchPrompt(j),()=>beforeWrite(ctx,j))
     if (!reply) return
     if (reply.notStarted === true && reply.blocked) {
@@ -175,6 +188,7 @@ async function launch(ctx,j) {
     j.candidate = required(reply.dispatchId,'派工 ID',180)
     await attach(ctx,j,j.candidate)
   } catch (error) {
+    if (j.intent && !j.pending && j.sentTicket!==j.ticket) return
     if (j.sentTicket && j.sentTicket===j.ticket && !j.dispatch && !j.pending?.requestId && !j.pending?.retryId) j.needsDispatch = true
     throw error
   }
@@ -194,7 +208,7 @@ async function attach(ctx,j,id) {
     j.round=j.nextRound
     j.nextRound=null
   }
-  await change(ctx,j,'working','已关联 '+d.id+' · '+j.worker+' · '+d.surface+' · 纠偏 '+j.round+'/3')
+  await change(ctx,j,'working','已关联 '+d.id+' · '+j.worker+' · '+(j.model || 'Orca 默认模型')+' · '+d.surface+' · 纠偏 '+j.round+'/3')
 }
 
 async function monitor(ctx,j) {
@@ -406,8 +420,9 @@ async function applyIntent(ctx,j) {
     j.direct=action==='takeover'
     if (action==='reassign') {
       j.worker=j.newWorker
-      j.model=''
+      j.model=j.newModel ?? ''
       j.newWorker=null
+      j.newModel=null
       j.writeStarted=false
     }
     j.owner=j.direct?j.leadAgent:j.worker
@@ -481,7 +496,7 @@ export function schedule(ctx) {
   }
 }
 
-export async function action(ctx,input) {
+export async function action(ctx,input,choice) {
   const j=ctx.jobs.find(t=>t.id===input.id)
   if (!j || terminal(j)) throw new Error('找不到活动功能。')
   const a=input.action
@@ -507,8 +522,12 @@ export async function action(ctx,input) {
     if (j.pending?.kind==='write' && a!=='cancel') throw new Error('原主控仍有写入回合待确认，请重试查询原回执。')
     if (['reviewing','takeover'].includes(j.phase) && a!=='cancel') throw new Error('请等待主控回合结束。')
     if (a==='review' && !j.dispatch) throw new Error('没有可审查的派工。')
-    if (a==='reassign') j.newWorker=selector(input.worker)
+    if (a==='reassign') {
+      j.newWorker=choice.agent
+      j.newModel=choice.model
+    }
     j.intent=a
+    skipDiscovery.get(j)?.()
     await change(ctx,j,a==='pause'?'pausing':'stopping','已请求'+({pause:'暂停',takeover:'接管',review:'提前审查',cancel:'终止',reassign:'重新分配'})[a])
   }
   schedule(ctx)

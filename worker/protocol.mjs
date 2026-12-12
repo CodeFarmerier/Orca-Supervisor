@@ -13,14 +13,6 @@ export function required(value, field, max = 1000) {
   return value.trim()
 }
 
-export function selector(value, isModel = false) {
-  if (isModel && !value) return ''
-  const id = required(value, isModel ? '模型' : 'Agent', 180)
-  if (!(isModel ? /^[\w][\w.:/@+-]*$/ : /^[a-z][a-z0-9-]*$/).test(id))
-    throw new Error('请使用 Orca 已注册的 Agent 或模型标识。')
-  return id
-}
-
 export function planPrompt(goal) {
   return [rules,
     '仅只读分析下面的用户需求与项目，制定可单独验收的功能计划。本回合不要写代码、运行项目命令或启动 Worker。',
@@ -71,6 +63,7 @@ export function launchPrompt(j) {
     '本轮只从你的原 Orca 主控会话调用一次 orchestration worker-start。如果 Orca 已提供 ORCA_CLI_COMMAND，用它替换程序名。项目与写入范围已准备好。不要另建工作区，不得用 terminal send、agent launch 或内置子代理代替。',
     '以下 JSON 数组是程序名和参数，逐项原样传参，禁止把路径或说明拼接成 Shell 代码。--spec-file - 从标准输入接收下文派工说明。',
     JSON.stringify(args),
+    '逐项保留参数，模型 ID 内的引号也属于 ID。不得省略或替换指定模型。若 Orca 拒绝该配置，按实际错误报告，不得改用默认模型重试。',
     '派工说明须包含标识 '+j.ticket+' 和以下要求：',
     '仅处理这一项功能。userRequest 为用户原文，保留全部约束，不能据此扩展本轮 scope。先阅读相关 AGENTS.md、配置和相邻代码，在范围内实现并验证，保留所有既有修改。不得提交、合并、推送、委派下级或遗留后台写入。遵守原始测试限制。缺权限或范围不足先向主控 ask。结束时用 worker_done 交还真实结果、文件和验证证据。',
     brief(j),

@@ -9,11 +9,18 @@
 | 文件 | 职责 |
 |---|---|
 | [worker/main.mjs](../worker/main.mjs) | 选择当前本机 Git 工作区，保存配置和任务，响应面板请求。 |
+| [worker/catalog.mjs](../worker/catalog.mjs) | 按工作区读取 Orca 的 Agent、模型目录并核对所选 ID。 |
 | [worker/protocol.mjs](../worker/protocol.mjs) | 规划、派工、过程抽查、验收、亲自修复的提示及输入校验。 |
 | [worker/engine.mjs](../worker/engine.mjs) | 分配工作区，执行依赖队列，累计纠偏次数，处理退出、暂停与接管。 |
 | [worker/orca.mjs](../worker/orca.mjs) | 通过本机 CLI 发送 Chat 请求，关联请求与回执，检查执行者身份和存活状态。 |
 | [worker/evidence.mjs](../worker/evidence.mjs) | 采集 Git 基线，监听文件变化，重新计算范围、差异和格式检查结果。 |
 | [panel](../panel) | 原生 HTML 面板，通过 plugin.request 请求后台，changed 事件触发数据刷新。 |
+
+## 选择主控和执行模型
+
+面板从 [agent installed](https://github.com/stablyai/orca/blob/v1.4.306/src/cli/agents/installed-agents.ts) 获取当前工作区可用的 Agent，按需用 [agent models](https://github.com/stablyai/orca/blob/v1.4.306/src/cli/agents/agent-models.ts) 获取所选 Agent 的模型。相同工作区与 Agent 的请求共享结果，刷新后清除旧目录。界面使用模型标签，后台用返回的原始 ID 校验和派工。默认模型不传 `--model`。部分 ID 包含引号或斜杠，如 [DSH 的模型标识](https://github.com/stablyai/orca/blob/v1.4.306/src/main/acp/acp-dialects/dsh-dialect.ts)，必须保留为一个完整参数。
+
+已有主控绑定 [agent list 的会话 ID](https://github.com/stablyai/orca/blob/v1.4.306/src/shared/agent-conversations/agent-conversation-contracts.ts)。现有 Chat 的当前模型不在会话列表中。用户明确点击创建时调用 `agent launch --surface chat`，不传任务内容。仅在 Orca 返回原生 Chat 且会话 ID 与 Agent 在当前工作区匹配时预选。执行模型按功能保存，重分配要先按实际工作区校验新选择，再等待旧执行者退出。启动后用 `worker-show` 核对原始请求参数。默认方式要求不传模型参数，宿主可以按自己的配置解析出实际型号。
 
 ## 从需求到验收
 
@@ -84,3 +91,6 @@ Orca 的 [worker_done 交付记录](https://github.com/stablyai/orca/blob/v1.4.3
 | 执行者在主控回复过程审查意见前修正了偏差 | 文件指纹不匹配，不因过期意见停止派工。 |
 | 第三轮纠偏刚结束就报告代码未完成 | 经主控复核仍未解决，由原主控接管。新功能从零计数。 |
 | 执行者提问或主控抽查等待审批 | 主控仅在原授权内回答。后台继续监控，未确认的抽查不代替验收。 |
+| 切换 Agent 或工作区后，上一份模型目录才返回 | 旧结果不覆盖新选择，原有配置不被重写。 |
+| 目录中含带引号的模型 ID，随后重分配给其他 Agent | 两次派工分别按原值传参，不沿用上一个 Agent 的型号。 |
+| 新建主控返回终端或未能核实原生会话 | 不绑定、不发任务、不自动重复启动。 |

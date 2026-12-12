@@ -17,7 +17,7 @@
       <h1>Orca Supervisor</h1>
       <small class="truncate" id="project">正在连接工作区…</small>
     </div>
-    <button type="button" class="icon" id="refresh" title="刷新工作区与主控列表" aria-label="刷新工作区与主控列表">
+    <button type="button" class="icon" id="refresh" title="刷新工作区、主控、Agent 和模型" aria-label="刷新工作区、主控、Agent 和模型">
       <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" aria-hidden="true">
         <path d="M21 4v6h-6m-12 10v-6h6M4 9a8.5 8.5 0 0 1 14-3l3 4M3 14l3 4a8.5 8.5 0 0 0 14-3"/>
       </svg>
@@ -26,26 +26,48 @@
   <p id="fault" class="message alert" role="alert" hidden></p>
   <p id="notice" class="message active" role="status" hidden></p>
   <main id="content" class="stack" hidden>
+    <p id="catalogError" class="message warn" role="status" hidden></p>
     <details class="box" id="settings">
       <summary>项目配置 <span id="binding" class="muted"></span></summary>
       <form id="configForm">
         <fieldset class="stack pad" id="configFields">
           <div class="between">
             <label class="row"><input type="checkbox" id="enabled">启用项目监督</label>
-            <button type="button" id="reload">刷新主控</button>
+            <button type="button" id="reload">刷新列表</button>
           </div>
           <label>主控会话
-            <select id="lead"></select>
+            <select id="lead" aria-describedby="agentHint"></select>
           </label>
           <small id="agentHint"></small>
+          <details class="box" id="leadCreator">
+            <summary>新建主控 Chat</summary>
+            <div class="stack pad">
+              <div class="fields stack">
+                <label>主控 Agent
+                  <select id="leadAgent"></select>
+                </label>
+                <label>主控模型
+                  <select id="leadModel" aria-describedby="leadModelHint"></select>
+                </label>
+              </div>
+              <small id="leadModelHint" role="status" hidden></small>
+              <div class="between">
+                <small class="grow" id="openLeadHint"></small>
+                <button type="button" id="openLead">创建并选中 Chat</button>
+              </div>
+            </div>
+          </details>
           <div class="fields stack">
             <label>执行 Agent
-              <input id="worker" type="text" list="workers" required autocomplete="off" placeholder="dsh">
+              <select id="worker"></select>
             </label>
-            <label>执行模型（可选）
-              <input id="model" type="text" autocomplete="off" placeholder="使用 Agent 默认模型">
+            <label>执行模型
+              <select id="model" aria-describedby="modelHint"></select>
             </label>
           </div>
+          <small id="modelHint" role="status" hidden></small>
+          <small>模型列表来自 Orca，部分 Agent 会开启临时会话来读取模型。</small>
+          <small id="saveHint" class="warning" role="status" hidden></small>
           <label>工作区策略
             <select id="placement">
               <option value="isolated">独立工作区 · 主控自主并发</option>
@@ -106,9 +128,21 @@
           <div id="actions" class="actions"></div>
           <form id="confirmForm" class="stack message warn" hidden>
             <p id="actionHint"></p>
-            <label id="newWorkerLabel">新执行 Agent
-              <input type="text" list="workers" id="newWorker" placeholder="输入 Agent ID" autocomplete="off">
-            </label>
+            <fieldset id="reassignFields" class="stack" hidden>
+              <div class="fields stack">
+                <label>新执行 Agent
+                  <select id="newWorker"></select>
+                </label>
+                <label>新执行模型
+                  <select id="newModel" aria-describedby="newModelHint"></select>
+                </label>
+              </div>
+              <small id="newModelHint" role="status" hidden></small>
+              <div class="between">
+                <small class="grow">部分 Agent 会开启临时会话来读取模型。</small>
+                <button type="button" id="reloadAssignment">刷新列表</button>
+              </div>
+            </fieldset>
             <label id="dispatchLabel">已存在的 Dispatch ID
               <input type="text" id="dispatchId" placeholder="只关联此功能对应的派工" autocomplete="off">
             </label>
@@ -128,12 +162,5 @@
       </section>
     </div>
   </main>
-  <datalist id="workers">
-    <option value="dsh">DeepSeek Harness</option>
-    <option value="codex">Codex</option>
-    <option value="claude">Claude Code</option>
-    <option value="opencode">OpenCode</option>
-    <option value="gemini">Gemini</option>
-  </datalist>
 </body>
 </html>

@@ -29,7 +29,7 @@ button, select, textarea, input { min-width: 0; font: inherit; color: inherit; b
 button, select { cursor: pointer }
 button { padding: 5px 10px; line-height: 1.45; font-size: 12px; font-weight: 550 }
 button:not(:disabled):hover, summary:hover { background: var(--hover) }
-button:disabled, fieldset:disabled { opacity: .55; cursor: default }
+button:disabled, fieldset:disabled, select:disabled { opacity: .55; cursor: default }
 button.primary { color: white; background: #087668; border-color: transparent }
 button.primary:hover:not(:disabled) { background: #075b50 }
 button.danger { color: var(--red) }
@@ -37,10 +37,11 @@ button.icon { display: grid; place-items: center; width: 30px; height: 30px; pad
 button[aria-pressed=true] { color: var(--green); background: color-mix(in srgb, var(--green) 9%, var(--bg)); border-color: color-mix(in srgb, var(--green) 42%, var(--edge)) }
 button:focus-visible, input:focus, select:focus, textarea:focus, summary:focus-visible { outline: 2px solid var(--green); outline-offset: 1px }
 input, select, textarea { padding: 7px 8px; width: 100% }
+select { text-overflow: ellipsis; max-width: 100% }
 textarea { resize: vertical; min-height: 76px; display: block }
 input::placeholder, textarea::placeholder { color: var(--muted); opacity: .9 }
 fieldset { border: 0; padding: 0; margin: 0; min-width: 0 }
-label { display: grid; gap: 4px; font-size: 12px; font-weight: 550; min-width: 0 }
+label { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; font-size: 12px; font-weight: 550; min-width: 0 }
 label input, label select, label textarea { font-weight: 400; font-size: 13px }
 input[type=checkbox] { width: 15px; height: 15px; margin: 0 2px 0 0; accent-color: var(--green) }
 #filter { font-size: 12px; width: auto; padding: 4px }
@@ -56,6 +57,8 @@ input[type=checkbox] { width: 15px; height: 15px; margin: 0 2px 0 0; accent-colo
 details > summary { cursor: pointer; font-size: 12px; font-weight: 600; padding: 9px 10px; border-radius: 8px }
 details[open] > summary { border-bottom: 1px solid var(--edge); border-radius: 8px 8px 0 0 }
 summary .muted { margin-inline-start: 6px; font-weight: 400 }
+#leadCreator { background: var(--quiet) }
+small.warning { color: var(--amber) }
 .message { background: color-mix(in srgb, var(--tone) 8%, var(--bg)); border-left: 3px solid var(--tone); padding: 8px 10px; white-space: pre-wrap; font-size: 12px; border-radius: 4px }
 .alert { --tone: var(--red) }
 .warn { --tone: var(--amber) }

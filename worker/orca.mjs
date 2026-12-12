@@ -13,10 +13,10 @@ const bundled = join(dirname(process.execPath), resources, 'bin', executable)
 const cli = existsSync(bundled) ? bundled : executable
 
 // Keep user input and messages out of the command interpreter, including on Windows.
-export function command(args, signal) {
+export function command(args, signal, timeout = 65_000) {
   return new Promise((resolve, reject) => {
     execFile(cli, [...args, '--environment', 'local', '--json'], {
-      timeout: 65_000, maxBuffer: 16 * 1024 * 1024, windowsHide: true, signal
+      timeout, maxBuffer: 16 * 1024 * 1024, windowsHide: true, signal
     }, (error, stdout) => {
       if (error?.code === 'ENOENT') return reject(Object.assign(new Error('未找到 Orca CLI，请在 Orca 中安装命令行入口并重启。'),{notSent:true}))
       let response
@@ -37,11 +37,35 @@ export function command(args, signal) {
 const session = id => id.replace(/^orca_session_id:/, '')
 const address = id => 'orca_session_id:' + session(id)
 
-export async function chats(root) {
-  const result = await command(['agent', 'list', '--worktree', 'path:' + root])
+export async function chats(root,signal) {
+  const result = await command(['agent', 'list', '--worktree', 'path:' + root],signal)
   return result.agents
     .filter(a => a.kind === 'chat' && a.orcaSessionId && a.agent && (!a.hostId || a.hostId === 'local'))
     .map(a => ({ id: session(a.orcaSessionId), agent: a.agent, title: a.title || a.workspace, state: a.state }))
+}
+
+// Launch only on an explicit panel request. No prompt is sent and no existing
+// Chat is modified. Re-read the exact session in the requested workspace.
+export async function openChat(root,agent,model,signal) {
+  const args=['agent','launch','--worktree','path:'+root,'--agent',agent,'--surface','chat']
+  if (model) args.push('--model',model)
+  const {outcome,warning}=await command(args,signal)
+  if (outcome?.kind!=='structured' || !outcome.sessionId)
+    throw new Error('Orca 没有返回原生 Chat，未绑定任何会话。请检查 Orca 中实际打开的标签。')
+  const id=session(outcome.sessionId)
+  let reason='工作区列表尚未确认。'
+  for (let attempt=0;attempt<3;attempt++) {
+    if (attempt) await delay(600,undefined,{signal})
+    let agents
+    try { agents=await chats(root,signal) }
+    catch (error) {
+      reason=error.message
+      break
+    }
+    if (agents.some(a=>a.id===id && a.agent===agent))
+      return {id,agents,warning:warning ? redact(String(warning)).slice(0,600) : null}
+  }
+  throw new Error('Orca 已创建 Chat '+id+'，请刷新选择已有会话，避免重复创建。'+reason)
 }
 
 export function readWorkspace(root) {
@@ -91,7 +115,7 @@ export function ask(ctx, item, kind, prompt, beforeSend) {
   const execute = async () => {
     const signal = ctx.signal
     signal.throwIfAborted()
-    const binding = (await chats(ctx.root)).find(a => a.id === lead)
+    const binding = (await chats(ctx.root,signal)).find(a => a.id === lead)
     if (!binding || binding.agent !== item.leadAgent) throw new Error('原主控不在绑定工作区，请重新打开该 Chat。')
     if (kind==='progress' && binding.state!=='done') return null
     if (ctx.progress?.lead===lead) {
@@ -245,7 +269,7 @@ export async function observe(job, id = job.dispatch.id) {
   const agent = projection?.provider?.id ?? worker.startOptions?.agent
   if (agent !== job.worker || (worker.startOptions?.agent && worker.startOptions.agent!==job.worker))
     throw new Error('执行 Agent 与指定角色不符，已停止自动操作。')
-  if (job.model && worker.startOptions?.launch?.requested?.model!==job.model)
+  if ((worker.startOptions?.launch?.requested?.model ?? '')!==(job.model ?? ''))
     throw new Error('派工 '+id+' 的请求模型与配置不符，请在 Orca 核实并停止该派工。')
   return info
 }
