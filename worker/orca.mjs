@@ -3,25 +3,33 @@ import { randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
+import { redact } from './evidence.mjs'
 
 const windows = process.platform === 'win32'
-const bundled = join(dirname(process.execPath), 'resources', 'bin', 'orca.exe')
-const cli = windows ? (existsSync(bundled) ? bundled : 'orca.exe') : 'orca'
+// On Linux bare 'orca' can be the desktop screen reader.
+const executable = windows ? 'orca.exe' : process.platform==='linux' ? 'orca-ide' : 'orca'
+const resources = process.platform==='darwin' ? '../Resources' : 'resources'
+const bundled = join(dirname(process.execPath), resources, 'bin', executable)
+const cli = existsSync(bundled) ? bundled : executable
 
 // Keep user input and messages out of the command interpreter, including on Windows.
 export function command(args, signal) {
   return new Promise((resolve, reject) => {
-    execFile(cli, [...args, '--json'], {
+    execFile(cli, [...args, '--environment', 'local', '--json'], {
       timeout: 65_000, maxBuffer: 16 * 1024 * 1024, windowsHide: true, signal
     }, (error, stdout) => {
-      if (error?.code === 'ENOENT') return reject(new Error('未找到 Orca CLI，请在 Orca 中安装命令行入口并重启。'))
+      if (error?.code === 'ENOENT') return reject(Object.assign(new Error('未找到 Orca CLI，请在 Orca 中安装命令行入口并重启。'),{notSent:true}))
       let response
       try { response = JSON.parse(stdout) }
       catch { return reject(new Error('Orca 未返回可读回执，操作结果未知。请检查 CLI 版本、登录和宿主状态。')) }
       // agent wait and stop can return an informative receipt with a non-zero exit status.
       if (response.ok === true && response.result != null) return resolve(response.result)
       const reason = response.error?.message || response.error?.code || '宿主未确认请求'
-      reject(new Error(String(reason).slice(0, 600)))
+      const failure = new Error(redact(String(reason)).slice(0, 600))
+      failure.code = response.error?.code
+      failure.notSent = String(reason).endsWith('Nothing was sent.')
+      failure.retryId = response.error?.data?.orchestrationRequestId
+      reject(failure)
     })
   })
 }
@@ -66,12 +74,15 @@ export function ask(ctx, item, kind, prompt, beforeSend) {
   const execute = async () => {
     const signal = ctx.signal
     signal.throwIfAborted()
-    if (beforeSend && !beforeSend()) return null
     const binding = (await chats(ctx.root)).find(a => a.id === lead)
     if (!binding || binding.agent !== item.leadAgent) throw new Error('原主控不在绑定工作区，请重新打开该 Chat。')
     let op = item.pending
+    let msg = op?.message
     if (op && op.kind !== kind) throw new Error('上个主控请求尚未确认。')
     if (!op) {
+      const unresolved = [ctx.plan,...ctx.jobs].find(other=>other && other!==item && other.lead===lead &&
+        other.pending && !['done','cancelled'].includes(other.phase))
+      if (unresolved) throw new Error('主控还有待确认的回合，请先恢复'+(unresolved.title || '上次规划')+'。')
       if (ctx.anchor && ctx.anchor.lead===lead) {
         const history=await command(['agent','read',address(lead),'--limit','100'],signal)
         if (!history.entries.some(e=>e.kind==='message' && e.role==='assistant' &&
@@ -79,20 +90,53 @@ export function ask(ctx, item, kind, prompt, beforeSend) {
           throw new Error('原主控上下文不可确认。请核实 Chat 后重新保存同一主控配置，再重试。')
         }
       }
-      if (beforeSend && !beforeSend()) return null
+      if (beforeSend && !await beforeSend()) return null
       const nonce = randomUUID()
+      msg = prompt + '\n本轮最终回复只写一行，按下列前缀加严格 JSON 对象，禁止 Markdown 换行或代码围栏。\nSUPERVISOR_' + nonce + ' <JSON>'
+      if (windows && msg.length + (msg.match(/"/g)?.length ?? 0)>30_000)
+        throw new Error('消息超过 Windows 命令行长度限制，请缩小功能范围。')
       op = item.pending = { kind, nonce, requestId: null }
       if (kind==='launch') item.sentTicket=item.ticket
-      await ctx.save(item)
-      const msg = prompt + '\n本轮最终回复只写一行，按下列前缀加严格 JSON 对象，禁止 Markdown 换行或代码围栏。\nSUPERVISOR_' + nonce + ' <JSON>'
-      const sent = await command(['agent','send',address(lead),msg],signal)
+      try { await ctx.save(item) }
+      catch (error) {
+        item.pending=null
+        if (kind==='launch') item.sentTicket=null
+        throw error
+      }
+    } else if (!op.requestId && !op.retryId) {
+      throw new Error('缺少原请求回执，禁止重复发送。请核实原会话。')
+    }
+    if (!op.requestId) {
+      if (!msg) throw new Error('缺少原消息，无法安全重放回执。')
+      const args = ['agent','send',address(lead),msg]
+      if (op.retryId) args.push('--retry-request',op.retryId)
+      let sent
+      try {
+        sent = await command(args,signal)
+      } catch (error) {
+        // A refused replay says nothing about the original delivery.
+        if (kind==='launch' && op.retryId && error.code==='retry_not_replayable') {
+          item.pending=null
+          item.needsDispatch=true
+        } else if (!op.retryId && error.notSent) {
+          item.pending = null
+          if (kind==='launch') item.sentTicket=null
+        } else if (!op.retryId && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(error.retryId)) {
+          op.retryId=error.retryId
+          op.message=msg
+        }
+        await ctx.save(item)
+        throw error
+      }
       if (sent.status !== 'accepted' || !sent.receipt?.requestId || session(sent.receipt.orcaSessionId) !== lead)
         throw new Error('主控未确认收件。请检查原会话。')
+      if (op.retryId && sent.receipt.requestId!==op.retryId) throw new Error('原请求与重放回执不匹配。')
+      delete op.message
+      delete op.retryId
       op.requestId = sent.receipt.requestId
       op.chat=sent.receipt.chat
       await ctx.save(item)
     }
-    if (!op.requestId) throw new Error('缺少原请求回执，禁止重复发送。请核实原会话。')
     for (;;) {
       const result = await command(['agent','wait',op.requestId,'--timeout','30'],signal)
       if (result.requestId !== op.requestId || (result.orcaSessionId && session(result.orcaSessionId) !== lead))
@@ -103,7 +147,13 @@ export function ask(ctx, item, kind, prompt, beforeSend) {
         continue
       }
       if (result.status !== 'done' || result.outcome !== 'success' || result.turn !== 'own') {
-        if (result.status === 'done' || result.status === 'refused') item.pending = null
+        if (kind==='write' && result.status==='done') {
+          item.writeStarted=true
+          item.step='review'
+        }
+        if (result.status === 'refused' && kind==='launch') item.sentTicket=null
+        if (result.status === 'done' || result.status === 'refused' ||
+            (kind==='launch' && ['fenced','unproven'].includes(result.status))) item.pending = null
         throw new Error('主控回合未独立完成（' + result.status + '），不能据此验收或重发。')
       }
       break
@@ -112,6 +162,12 @@ export function ask(ctx, item, kind, prompt, beforeSend) {
     if (session(transcript.orcaSessionId) !== lead || transcript.kind !== 'chat' || transcript.agent !== item.leadAgent)
       throw new Error('无法将回执绑定到原主控。')
     item.pending = null
+    // Once the writer finished, a malformed reply or a failed Git inspection
+    // must lead to a read-only review, never a blind replay of the write.
+    if (kind==='write') {
+      item.writeStarted=true
+      item.step='review'
+    }
     const result=extract(transcript.entries, op.nonce)
     if (!op.chat?.sessionId || !op.chat.epoch ||
         (ctx.anchor?.lead===lead && (ctx.anchor.sessionId!==op.chat.sessionId || ctx.anchor.epoch!==op.chat.epoch)))
@@ -134,6 +190,8 @@ export async function observe(job, id = job.dispatch.id) {
   if (!validId(id)) throw new Error('无效的 Dispatch ID。')
   const info = await command(['orchestration','worker-show','--dispatch',id,'--full'])
   const { dispatch, worker, projection } = info
+  if (worker && !worker.worktreeId && worker.startOptions?.resolvedWorktreeId===job.worktreeId)
+    throw new Error('尚未确认工作区挂载，请核实派工 '+id+' · '+worker.state+' '+redact(worker.lastError || '').slice(0,400))
   if (info.server || info.coordinatedFrom || dispatch?.id !== id || worker?.dispatchId !== id ||
       worker.worktreeId !== job.worktreeId || worker.state === 'unsupervised' ||
       !validId(dispatch.taskId) || !validId(dispatch.runId) ||
@@ -143,6 +201,8 @@ export async function observe(job, id = job.dispatch.id) {
   const agent = projection?.provider?.id ?? worker.startOptions?.agent
   if (agent !== job.worker || (worker.startOptions?.agent && worker.startOptions.agent!==job.worker))
     throw new Error('执行 Agent 与指定角色不符，已停止自动操作。')
+  if (job.model && worker.startOptions?.launch?.requested?.model!==job.model)
+    throw new Error('派工 '+id+' 的请求模型与配置不符，请在 Orca 核实并停止该派工。')
   return info
 }
 
@@ -194,34 +254,37 @@ async function verifyExitGroup(ctx,job) {
   for (const w of workers) {
     if (!tasks.has(w.taskId) && w.projection?.workspace?.id!==job.worktreeId &&
         w.resource?.worktreeId!==job.worktreeId) continue
-    if (w.projection?.liveness?.verdict!=='exited' || w.projection.stage?.backgroundWait)
+    if (!settled(w.workerState) || w.projection?.liveness?.verdict!=='exited' || w.projection.stage?.backgroundWait)
       throw new Error('工作区仍有未确认退出的执行者 '+w.dispatchId+'，暂不能交接。')
   }
   for (const id of d.helpers ?? []) {
     const child=await command(['orchestration','worker-show','--dispatch',id,'--full'],ctx.signal)
-    if (child.projection?.liveness?.verdict!=='exited') throw new Error('仍有助手未确认退出。')
+    if (child.dispatch?.id!==id || !settled(child.worker?.state) || child.projection?.liveness?.verdict!=='exited')
+      throw new Error('仍有助手未确认退出。')
   }
 }
 
 export async function retire(ctx, job) {
   let info = await observe(job)
   const d = job.dispatch
-  if (info.projection?.liveness?.verdict !== 'exited' && !d.stopRequested) {
-    const action = settled(info.worker.state) ? 'worker-release' : 'worker-stop'
-    d.stopRequested = true
-    await ctx.save(job)
-    const receipt = await command(['orchestration',action,'--dispatch',d.id,'--full'],ctx.signal)
-    if (receipt.dispatchId !== d.id) throw new Error('停止回执未匹配目标。')
-    d.helpers = (receipt.helpers ?? []).map(h => h.dispatchId)
-    d.stopConfirmed = !receipt.helperStopError && !receipt.helperWarning
-    await ctx.save(job)
-    if (!d.stopConfirmed) throw new Error('助手停止回执不完整，请在 Orca 中核实，再重试查询。')
-  }
+  // A dormant Chat can be woken by mail until its dispatch is fenced. A
+  // concurrent worker_done may turn a stop into a separate release request.
+  const attempted = new Set()
   for (let i=0; i<6; i++) {
-    if (d.stopRequested || i) info = await observe(job)
-    if (info.projection?.liveness?.verdict === 'exited' && !info.projection.stage?.backgroundWait) {
+    if (i) info = await observe(job)
+    if (settled(info.worker.state) && info.projection?.liveness?.verdict === 'exited' && !info.projection.stage?.backgroundWait) {
       await verifyExitGroup(ctx,job)
       return info.worker.state
+    }
+    const action = settled(info.worker.state) ? 'worker-release' : 'worker-stop'
+    if (!attempted.has(action)) {
+      attempted.add(action)
+      const receipt = await command(['orchestration',action,'--dispatch',d.id,'--full'],ctx.signal)
+      if (receipt.dispatchId !== d.id) throw new Error('停止回执未匹配目标。')
+      d.helpers = [...new Set([...(d.helpers || []),...(receipt.helpers ?? []).map(h => h.dispatchId)])]
+      await ctx.save(job)
+      if (receipt.helperStopError || receipt.helperWarning)
+        throw new Error('助手停止回执不完整，请在 Orca 中核实，再重试查询。')
     }
     await delay(1500,undefined,{signal:ctx.signal})
   }

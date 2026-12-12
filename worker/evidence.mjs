@@ -13,6 +13,12 @@ const dependency = /(?:^|\/)(?:package(?:-lock)?\.json|pnpm-lock\.yaml|yarn\.loc
 const ruleFile = /^(?:AGENTS(?:\.override)?\.md|CLAUDE\.md|\.editorconfig|\.gitattributes|analysis_options\.yaml|dart_test\.yaml|pubspec\.yaml|package\.json|tsconfig(?:\..+)?\.json|\.?prettier(?:rc|\.config)(?:\..+)?|\.eslintrc(?:\..+)?|eslint\.config\..+|biome\.jsonc?|pyproject\.toml|ruff\.toml|rustfmt\.toml)$/i
 const digest = data => createHash('sha256').update(data).digest('hex')
 
+export function redact(text) {
+  return sensitiveText.test(text) ? '[内容可能含凭据，已隐藏，请在原会话核实]' : text
+}
+
+export const snapshotId = ({head,files}) => digest(JSON.stringify([head,files]))
+
 // Run Git in the selected checkout, independent of the Orca launch directory.
 async function git(root, args, check = false) {
   const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^GIT_/i.test(name)))
@@ -98,21 +104,26 @@ async function snapshot(root, scope) {
     const file = match[1]
     checkPath(file)
     const stat = await fileInfo(dir, file)
-    const hash = createHash('sha256').update(row).update('\0')
+    // A staged deletion with an untracked replacement has two rows for one path.
+    const previous = entries.get(file)
+    const hash = createHash('sha256').update(previous?.hash ?? '').update(row).update('\0')
     if (stat?.isFile()) {
       for await (const block of createReadStream(path.join(dir, file))) hash.update(block)
     } else if (stat?.isSymbolicLink()) {
       hash.update(await readlink(path.join(dir, file)))
     }
-    entries.set(file, { hash: hash.digest('hex'), stat, type: row[0] })
+    const sub = row.split(' ',3)[2]
+    const dirtySubmodule = row[0]!=='?' && sub?.startsWith('S') && (sub[2]==='M' || sub[3]==='U')
+    entries.set(file, { hash: hash.digest('hex'), stat, type: row[0], tracked:row[0]!=='?' || Boolean(previous), dirtySubmodule })
   }
   if (!head) throw new Error('无法获取工作区 HEAD。')
-  return { dir, head, paths, entries }
+  const files = [...entries].map(([name, entry]) => [name, entry.hash])
+  return { dir, head, paths, entries, files }
 }
 
 export async function capture(root, scope) {
-  const { dir, head, paths, entries } = await snapshot(root, scope)
-  return { root: dir, head, paths, files: [...entries].map(([name, entry]) => [name, entry.hash]) }
+  const { dir, head, paths, files } = await snapshot(root, scope)
+  return { root: dir, head, paths, files }
 }
 
 async function findRules(root, files) {
@@ -141,7 +152,7 @@ const diffArgs = ['diff', '--no-color', '--no-ext-diff', '--no-textconv', '--no-
 async function preview(root, head, file, entry) {
   if (sensitivePath.test(file)) return '[敏感文件，已隐藏]'
   if (!entry) return '[此路径已不在 Git 变更列表，请对照派工前的状态核查。]'
-  if (entry.stat && !entry.stat.isFile()) return '[符号链接或子模块，请在本地检查。]'
+  if (entry.stat && (!entry.stat.isFile() || entry.stat.nlink > 1)) return '[链接或子模块，请在本地检查。]'
   if (entry.stat?.size > 1024 * 1024) return '[文件超过 1 MiB，已省略预览。]'
   let patch
   if (entry.type === '?' || head === '(initial)') {
@@ -156,8 +167,9 @@ async function preview(root, head, file, entry) {
   return patch || '[工作区与 HEAD 内容一致，请核对暂存区或文件模式。]'
 }
 
-export async function inspect(root, scope, baseline) {
-  const { dir, head, paths, entries } = await snapshot(root, scope)
+export async function inspect(root, scope, baseline, { includeDiff = false } = {}) {
+  const current = await snapshot(root, scope)
+  const { dir, head, paths, entries } = current
   if (baseline?.root !== dir || !Array.isArray(baseline.files)) throw new Error('缺少对应工作区的基线。')
   const before = new Map(baseline.files)
   const files = [...new Set([...before.keys(), ...entries.keys()])]
@@ -168,6 +180,7 @@ export async function inspect(root, scope, baseline) {
   const dependencies = files.filter(file => dependency.test(file))
   const sensitive = files.filter(file => sensitivePath.test(file))
   const conflicts = [...entries].filter(([, e]) => e.type === 'u').map(([file]) => file)
+  const dirtyModules = [...entries].filter(([,e])=>e.dirtySubmodule).map(([file])=>file)
   const checks = []
   const add = (name, status, detail) => checks.push({ name, status, detail })
   const sample = names => names.slice(0, 5).join('、') + (names.length > 5 ? ` 等 ${names.length} 项` : '')
@@ -178,8 +191,9 @@ export async function inspect(root, scope, baseline) {
   if (dependencies.length) add('依赖或锁文件', 'warn', sample(dependencies))
   if (sensitive.length) add('敏感文件', 'warn', `已隐藏 ${sensitive.length} 项文件内容，请在本地复核。`)
   if (conflicts.length) add('合并冲突', 'fail', sample(conflicts))
+  if (dirtyModules.length) add('子模块', 'fail', '无法逐文件核对脏子模块：'+sample(dirtyModules))
 
-  const tracked = files.filter(file => entries.has(file) && entries.get(file).type !== '?')
+  const tracked = files.filter(file => entries.get(file)?.tracked)
   if (tracked.length) {
     let bad = false
     // Keep each pathspec batch below Windows' command-line limit.
@@ -198,17 +212,19 @@ export async function inspect(root, scope, baseline) {
   }
   if (files.some(file => entries.get(file)?.type === '?')) add('未跟踪文件', 'info', '未跟踪内容不在 git diff --check 的检查范围内。')
   let diff = ''
-  for (const file of files) {
-    const snippet = await preview(dir, head, file, entries.get(file))
-    diff += `\n--- ${file}\n${snippet}\n`
-    if (diff.length > previewLimit) {
-      diff = diff.slice(0, previewLimit) + '\n… 预览已截断，请在工作区查看完整改动。'
-      break
+  if (includeDiff) {
+    for (const file of files) {
+      const snippet = await preview(dir, head, file, entries.get(file))
+      diff += `\n--- ${file}\n${snippet}\n`
+      if (diff.length > previewLimit) {
+        diff = diff.slice(0, previewLimit) + '\n… 预览已截断，请在工作区查看完整改动。'
+        break
+      }
     }
   }
   const rules = await findRules(dir, [...paths, ...files])
-  const fingerprint = digest(JSON.stringify([head, files.map(file => [file, entries.get(file)?.hash])]))
-  return { files, outside, preexisting, diff: diff.trimStart(), fingerprint, checks, rules }
+  const outsideHashes = outside.map(file => digest(JSON.stringify([file,entries.get(file)?.hash])))
+  return { files, outside, outsideHashes, preexisting, diff: diff.trimStart(), fingerprint:snapshotId(current), checks, rules }
 }
 
 export function watchRoot(root, onChange) {

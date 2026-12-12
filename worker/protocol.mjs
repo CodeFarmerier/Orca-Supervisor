@@ -58,21 +58,24 @@ export function overlaps(left,right) {
 
 function brief(j) {
   return JSON.stringify({feature:j.id, title:j.title, goal:j.goal, workspace:j.workspace,
-    scope:j.scope, rules:j.evidence?.rules?.slice(0,20), round:j.nextRound ?? j.round,
+    userRequest:j.original, scope:j.scope, rules:j.evidence?.rules?.slice(0,20), round:j.nextRound ?? j.round,
+    checks:j.evidence?.checks?.filter(c=>c.status==='fail'||c.status==='warn'),
     previousReview:j.feedback || undefined, evidence:j.lastDispatch || undefined})
 }
 
 export function launchPrompt(j) {
-  const model = j.model ? ' --model ' + j.model : ''
+  const args = [process.platform==='linux' ? 'orca-ide' : 'orca','orchestration','worker-start','--environment','local','--agent',j.worker]
+  if (j.model) args.push('--model',j.model)
+  args.push('--worktree','path:'+j.workspace,'--task-title',j.ticket,'--spec-file','-','--full','--json')
   return [rules,
-    '本轮只从你的原 Orca 主控会话调用一次 orca orchestration worker-start。项目与写入范围已准备好。不要另建工作区，不得用 terminal send、agent launch 或内置子代理代替。',
-    '使用以下参数，按实际 Shell 安全传参。--spec-file - 从标准输入接收下文派工说明，工作区选择器是一个完整参数。',
-    'orca orchestration worker-start --environment local --agent '+j.worker+model+' --worktree '+JSON.stringify('path:'+j.workspace)+' --task-title '+j.ticket+' --spec-file - --full --json',
+    '本轮只从你的原 Orca 主控会话调用一次 orchestration worker-start。如果 Orca 已提供 ORCA_CLI_COMMAND，用它替换程序名。项目与写入范围已准备好。不要另建工作区，不得用 terminal send、agent launch 或内置子代理代替。',
+    '以下 JSON 数组是程序名和参数，逐项原样传参，禁止把路径或说明拼接成 Shell 代码。--spec-file - 从标准输入接收下文派工说明。',
+    JSON.stringify(args),
     '派工说明须包含标识 '+j.ticket+' 和以下要求：',
-    '仅处理这一项功能，先阅读相关 AGENTS.md、配置和相邻代码，在范围内实现并验证，保留所有既有修改。不得提交、合并、推送、委派下级或遗留后台写入。遵守原始测试限制。缺权限或范围不足先向主控 ask。结束时用 worker_done 交还真实结果、文件和验证证据。',
+    '仅处理这一项功能。userRequest 为用户原文，保留全部约束，不能据此扩展本轮 scope。先阅读相关 AGENTS.md、配置和相邻代码，在范围内实现并验证，保留所有既有修改。不得提交、合并、推送、委派下级或遗留后台写入。遵守原始测试限制。缺权限或范围不足先向主控 ask。结束时用 worker_done 交还真实结果、文件和验证证据。',
     brief(j),
     '获得启动回执即结束回合，不等 Worker 完成，不自行重试、返工或接管。之后如收到自动通知仅记录，待监督插件请求验收。禁止隐式批准权限。',
-    '从真实回执返回 {"dispatchId":"dispatch_..."}。仅在确认未创建任何派工时返回 {"blocked":"原因","notStarted":true}。无法确定返回 {"blocked":"原因"}。'
+    '从真实回执逐字复制 result.dispatchId 返回 {"dispatchId":"原始 ID"}。非零退出也可能已有派工。仅在确认未创建任何派工时返回 {"blocked":"原因","notStarted":true}。无法确定返回 {"blocked":"原因"}。'
   ].join('\n')
 }
 
@@ -81,6 +84,7 @@ export function reviewPrompt(j, write) {
     write ? '当前功能由你本人直接完成。已确认没有本次受管 Worker 在写。先确认可以写入指定目录，复用已有成果，亲自完成修复并验收。不得再次委派。'
           : '本轮仅做独立只读验收。禁止编辑文件、派工、返工或重启 Worker。若有派工 ID 可用 worker-read 辅助核实，必须检查实际目录与文件。',
     brief(j),
+    'userRequest 只用于核对原始要求和限制，不能扩展本功能范围。checks 是工作区检查结果，必须核对失败项和警告。',
     '以指定绝对工作区为准，查看暂存、未暂存、未跟踪与原有改动。检查功能目标、架构、代码风格、越界、冗余封装、依赖和回归风险。按用户授权与仓库规范验证，禁止运行用户明确排除的检查，逐项说明实际结果及未验证项。',
     '返回 {"decision":"pass","summary":"具体验收证据及未验证项"}。代码或功能问题用 decision=fix，并在 summary 中给出文件、成因与可执行修复要求。缺少权限、环境或必要信息用 decision=blocked。'
   ].join('\n')

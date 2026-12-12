@@ -121,6 +121,11 @@ function enableControls() {
       : !enabled ? '在项目配置中启用监督'
         : !binding ? '请先绑定主控会话' : ''
   $('submitHint').textContent = hint || (snapshot.config.isolated ? '主控自主并发' : '当前工作区串行')
+  const pendingPlan = Boolean(snapshot.plan?.pending)
+  $('goal').readOnly = snapshot.busy || pendingPlan
+  $('submit').textContent = pendingPlan && !snapshot.busy ? '恢复规划' : '智能委派'
+  $('planRecovery').hidden = !pendingPlan || snapshot.busy
+  $('dismissPlan').disabled = mutating
   $('submit').disabled = mutating || !!hint || !$('goal').value.trim()
   $('confirm').disabled = mutating
   $('dismiss').disabled = mutating
@@ -166,7 +171,7 @@ function renderJob() {
   if (!job) return
   if (job.lazy) {
     $('detail').hidden=true
-    plugin.request('detail',{id:job.id}).then(full=>{
+    plugin.request('detail',{id:job.id,workspaceId:snapshot.workspace.id}).then(full=>{
       if (activeJob()!==job) return
       Object.assign(job,full,{lazy:false})
       renderJob()
@@ -183,6 +188,7 @@ function renderJob() {
     ? [job.reason, '已验收。改动保留在工作区，未自动合并。'].filter(Boolean).join('\n')
     : job.reason)
   const actions = [...(actionsByPhase[job.phase] || [])]
+  if (job.phase === 'blocked' && job.canReassign) actions.splice(1,0,'reassign')
   if (job.phase === 'blocked' && job.needsDispatch === true) actions.splice(0,actions.length,'attach','forget')
   $('actions').hidden = !actions.length
   $('actions').replaceChildren(...actions.map(action => {
@@ -258,7 +264,7 @@ async function showDiff(id) {
   const previousTop = box.querySelector('pre')?.scrollTop || 0
   if (!box.querySelector('pre')) box.replaceChildren(node('small', null, '正在读取工作区差异…'))
   try {
-    const { diff } = await plugin.request('diff', { id })
+    const { diff } = await plugin.request('diff', { id, workspaceId:snapshot.workspace.id }, { timeoutMs:120000 })
     if (request !== diffRequest || selectedId !== id) return
     const pre = node('pre')
     for (const line of diff.split('\n')) {
@@ -277,17 +283,27 @@ function render(next) {
   const newId = next.workspace?.id
   const switched = oldId !== newId
   if (switched) {
-    if (oldId) drafts.set(oldId, { goal: $('goal').value, config: dirty ? configInput() : null })
+    if (oldId) drafts.set(oldId, { goal: $('goal').value, planId:snapshot.plan?.id, config: dirty ? configInput() : null })
     selectedId = null
     view = 'history'
     diffKey = null
     diffRequest++
     dismissAction()
     $('filter').value = 'all'
-    $('goal').value = drafts.get(newId)?.goal || ''
+    const saved=drafts.get(newId)
+    const submitted=saved?.planId && saved.planId===next.completedPlan
+    $('goal').value = submitted ? '' : (saved?.goal ?? next.plan?.goal ?? '')
     dirty = false
     $('settings').open = !next.config?.enabled || !next.agents.some(a => a.id === next.config.lead)
   }
+  if (!switched && snapshot?.plan && next.completedPlan===snapshot.plan.id) {
+    if ($('goal').value.trim()===snapshot.plan.goal) $('goal').value=''
+    const existing=new Set(snapshot.jobs.map(job=>job.id))
+    selectedId=next.jobs.find(job=>!existing.has(job.id))?.id
+    $('filter').value='all'
+    view='history'
+  }
+  if (next.plan && (next.busy || next.plan.pending)) $('goal').value=next.plan.goal
   snapshot = next
   $('project').textContent = next.workspace?.name || '未选择工作区'
   $('project').title = next.workspace?.path || ''
@@ -325,7 +341,7 @@ async function sync() {
   reading = true
   refreshPending = false
   try {
-    const next = await plugin.request('state', {})
+    const next = await plugin.request('state', {}, { timeoutMs:120000 })
     if (captured === revision) render(next)
   } catch (error) {
     if (captured === revision) message($('fault'), error.message)
@@ -365,7 +381,7 @@ function dismissAction() {
 function issueAction(action, extra = {}) {
   const job = activeJob()
   if (!job) return
-  return command('action', { id: job.id, action, ...extra }, () => {
+  return command('action', { workspaceId:snapshot.workspace.id, id: job.id, action, ...extra }, () => {
     dismissAction()
     view = 'history'
   })
@@ -390,17 +406,13 @@ $('configForm').onsubmit = event => {
   })
 }
 $('goal').oninput = enableControls
+$('dismissPlan').onclick = () => {
+  if (snapshot.plan && !snapshot.busy) command('dismissPlan',{workspaceId:snapshot.workspace.id,id:snapshot.plan.id})
+}
 $('submitForm').onsubmit = event => {
   event.preventDefault()
   if ($('submit').disabled) return
-  const draft = $('goal').value
-  const existing = new Set(snapshot.jobs.map(j => j.id))
-  command('submit', { workspaceId: snapshot.workspace.id, goal: draft.trim() }, next => {
-    if ($('goal').value === draft) $('goal').value = ''
-    $('filter').value = 'all'
-    selectedId = next.jobs.find(job => !existing.has(job.id))?.id
-    view = 'history'
-  })
+  command('submit', { workspaceId: snapshot.workspace.id, goal: $('goal').value.trim() })
 }
 $('filter').onchange = renderQueue
 $('queue').onclick = event => {

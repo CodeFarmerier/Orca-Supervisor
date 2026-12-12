@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { inspectRoot, inspect } from './evidence.mjs'
+import { inspectRoot, inspect, redact } from './evidence.mjs'
 import { chats } from './orca.mjs'
 import { required, selector } from './protocol.mjs'
 import { action, schedule, submit } from './engine.mjs'
@@ -12,7 +12,7 @@ const keyOf = id => 'sv.'+createHash('sha256').update(id).digest('hex').slice(0,
 function view(job) {
   const {id,title,goal,phase,owner,round,workspace,scope,reason,events,evidence,usage,updatedAt,needsDispatch}=job
   return {id,title,goal,phase,owner,round,workspace,scope,reason,events,evidence,usage,updatedAt,
-    needsDispatch:Boolean(needsDispatch)}
+    needsDispatch:Boolean(needsDispatch),canReassign:job.step==='launch' && !job.pending && !job.dispatch && !needsDispatch && !job.intent}
 }
 
 function snapshot(ctx) {
@@ -27,12 +27,43 @@ function snapshot(ctx) {
       j.events=[]
       j.scope=[]
       j.evidence=null
+      j.reason=''
+      j.workspace=''
+      j.usage=null
     }
   }
-  return {workspace:{id,path:root,name},agents,config,busy,error,jobs}
+  return {workspace:{id,path:root,name},agents,config,busy,error:error || ctx.plan?.error || null,jobs,
+    plan:ctx.plan ? {id:ctx.plan.id,goal:ctx.plan.goal,pending:Boolean(ctx.plan.pending)} : null,
+    completedPlan:ctx.completedPlan || null}
 }
 
-function workspace(orca, info, signal) {
+// An active checkout may be opened before the workspace that dispatched it.
+// Load only indexed jobs, including those whose parent panel is still closed.
+async function readHistory(orca) {
+  const get = async key => (await orca.host.call('storage.get',{key})).value
+  const {keys}=await orca.host.call('storage.keys',{})
+  const history=new Map()
+  for (const key of keys.filter(key=>/^sv\.[0-9a-f]{32}$/.test(key))) {
+    const index=await get(key)
+    if (!index) throw new Error('无法读取监督记录索引，请核实 Orca 存储。')
+    const jobs=[]
+    for (const id of index.ids) {
+      const job=await get('job.'+id)
+      if (!job || job.id!==id) throw new Error('缺少任务记录 '+id+'，已停止自动处理。')
+      if (!finished(job) && !['paused','blocked'].includes(job.phase)) {
+        if (job.step==='launch' && job.sentTicket===job.ticket && job.ticket && !job.dispatch &&
+            !job.pending?.requestId && !job.pending?.retryId) job.needsDispatch=true
+        job.phase='blocked'
+        job.reason='监督插件已重启。请核对原会话与工作区后重试，原请求不会重复发送。'
+      }
+      jobs.push(job)
+    }
+    history.set(key,{...index,jobs})
+  }
+  return history
+}
+
+function workspace(orca, info, signal, history) {
   const key = keyOf(info.id)
   const call = (method,params) => orca.host.call(method,params)
   let writes = Promise.resolve()
@@ -43,15 +74,21 @@ function workspace(orca, info, signal) {
       notifyTimer=null
       if (signal.aborted) return
       orca.panels.post('changed',{})
-      const active=ctx.jobs.filter(j=>!finished(j))
+      const active=[...history.values()].flatMap(c=>c.jobs.filter(j=>!finished(j)))
       const blocked=active.filter(j=>j.phase==='blocked').length
       call('statusBar.update',{id:'supervision',text:'监督 '+active.length,
-        tone:blocked?'warning':'neutral',tooltip:ctx.name+' · '+blocked+' 项受阻'})
+        tone:blocked?'warning':'neutral',tooltip:'所有工作区合计 · '+blocked+' 项受阻'})
         .catch(error=>orca.log(error.message))
     },150)
   }
   const ctx={id:info.id,name:info.name,root:info.path,branch:info.branch,projectId:info.projectId,
     agents:[],config:{...defaults},jobs:[],busy:false,error:null,signal,call,notify}
+  ctx.checkOwner=path=>{
+    for (const [owner,other] of history) {
+      if (owner!==key && other.jobs.some(j=>!finished(j) && j.workspace===path))
+        throw new Error('该目录仍由另一监督面板管理，请先在 '+(other.name || other.root)+' 核实原功能。')
+    }
+  }
 
   // Keep each feature separate. The index is published after its records are durable.
   const put = (key,value) => {
@@ -61,44 +98,52 @@ function workspace(orca, info, signal) {
     return call('storage.set',{key,value:JSON.parse(data)})
   }
   const get = async key => (await call('storage.get',{key})).value
-  ctx.save = function (item) {
-    if (item?.planning) return Promise.resolve()
-    const persist=async()=>{
-      if (item) await put('job.'+item.id,item)
-      else {
-        for (const job of ctx.jobs) {
-          if (!ctx.saved.has(job.id)) {
-            await put('job.'+job.id,job)
-            ctx.saved.add(job.id)
-          }
-        }
-        await put(key,{config:ctx.config,ids:ctx.jobs.map(j=>j.id),root:ctx.root,anchor:ctx.anchor})
-      }
-      notify()
-    }
+  const enqueue=persist=>{
     writes=writes.then(persist,persist)
     return writes
   }
+  const index=(jobs,plan)=>put(key,{config:ctx.config,ids:jobs.map(j=>j.id),root:ctx.root,anchor:ctx.anchor,plan})
+  ctx.save = item=>enqueue(async()=>{
+    if (item && !item.planning) await put('job.'+item.id,item)
+    else await index(ctx.jobs,ctx.plan)
+    notify()
+  })
+  ctx.publish=jobs=>enqueue(async()=>{
+    const staged=[]
+    try {
+      for (const job of jobs) {
+        staged.push('job.'+job.id)
+        await put('job.'+job.id,job)
+      }
+      await index([...ctx.jobs,...jobs],null)
+    } catch (error) {
+      // The index write may have succeeded even if its response was lost.
+      const published=new Set((await get(key))?.ids)
+      if (!jobs.every(job=>published.has(job.id))) {
+        for (const name of staged) {
+          if (!published.has(name.slice(4))) await call('storage.delete',{key:name})
+        }
+        throw error
+      }
+    }
+    ctx.jobs.push(...jobs)
+    ctx.completedPlan=ctx.plan.id
+    ctx.plan=null
+    notify()
+  })
   ctx.load=async()=>{
     ctx.root=await inspectRoot(ctx.root)
-    const old=await get(key)
-    ctx.saved=new Set()
+    const old=history.get(key)
     if (old) {
       if (old.root!==ctx.root) throw new Error('工作区路径已改变，不能沿用旧的派工记录。')
       ctx.config=old.config
       ctx.anchor=old.anchor
-      for (const id of old.ids) {
-        const j=await get('job.'+id)
-        if (!j || j.id!==id) throw new Error('缺少任务记录 '+id+'，已停止自动处理。')
-        ctx.saved.add(id)
-        if (!finished(j) && !['paused','blocked'].includes(j.phase)) {
-          if (j.step==='launch' && j.sentTicket===j.ticket && j.ticket && !j.dispatch && !j.pending?.requestId) j.needsDispatch=true
-          j.phase='blocked'
-          j.reason='监督插件已重启。请核对原会话与工作区后重试，原请求不会重复发送。'
-        }
-        ctx.jobs.push(j)
-      }
+      ctx.plan=old.plan
+      if (ctx.plan) ctx.plan.error ||= '上次规划已中断，请核实原 Chat 后恢复。'
+      ctx.jobs=old.jobs
     }
+    history.set(key,ctx)
+    notify()
     return ctx
   }
   ctx.refresh=async()=>{
@@ -107,7 +152,7 @@ function workspace(orca, info, signal) {
       ctx.error=null
     } catch(error) {
       ctx.agents=[]
-      ctx.error=error.message
+      ctx.error=redact(error.message)
     }
     return ctx
   }
@@ -121,7 +166,7 @@ async function configure(ctx,params) {
   if (enabled && !lead) throw new Error('请选择本工作区已打开的主控 Chat。')
   const previous=ctx.config
   const previousAnchor=ctx.anchor
-  const unfinished=ctx.jobs.some(j=>!finished(j))
+  const unfinished=ctx.plan?.pending || ctx.jobs.some(j=>!finished(j))
   if (unfinished && (!enabled || params.lead!==previous.lead))
     throw new Error('请先结束所有未完成的功能，再停用或更换主控。')
   ctx.config={enabled,lead:lead?.id || '',leadAgent:lead?.agent || '',
@@ -140,6 +185,7 @@ export default function activate(orca) {
   const abort=new AbortController()
   lifetime=abort
   const contexts=new Map()
+  let history
   const locks=new Map()
   async function current(refresh=false) {
     const focus=await orca.host.call('workspace.readContext',{})
@@ -151,7 +197,8 @@ export default function activate(orca) {
         const info=workspaces.find(w=>w.id===id)
         if (!info || info.hostId && info.hostId!=='local' || info.kind!=='worktree')
           throw new Error('请选择本机 Git 工作区。远程主机和普通文件夹暂不支持。')
-        const ctx=workspace(orca,info,abort.signal)
+        history ??= readHistory(orca).catch(error=>{history=null; throw error})
+        const ctx=workspace(orca,info,abort.signal,await history)
         await ctx.load()
         return ctx.refresh()
       })()
@@ -165,11 +212,15 @@ export default function activate(orca) {
   }
 
   orca.events.on('workspace.changed',()=>orca.panels.post('changed',{}))
-  for (const method of ['state','refresh','configure','submit','action','diff','detail']) {
+  for (const method of ['state','refresh','configure','submit','dismissPlan','action','diff','detail']) {
     orca.panels.handle(method,async (params={})=>{
-      const ctx=await current(method==='refresh')
-      if (method==='state' || method==='refresh') return snapshot(ctx)
+      if (method==='state' || method==='refresh') {
+        try { return snapshot(await current(method==='refresh')) }
+        catch (error) { return {...snapshot(null),error:redact(error.message)} }
+      }
+      const ctx=await current()
       if (!ctx) throw new Error('请先打开工作区。')
+      if (params.workspaceId!==ctx.id) throw new Error('工作区已切换，请刷新确认。')
       if (method==='detail') {
         const job=ctx.jobs.find(j=>j.id===params.id)
         if (!job) throw new Error('任务已不在当前工作区。')
@@ -178,16 +229,23 @@ export default function activate(orca) {
       if (method==='diff') {
         const job=ctx.jobs.find(j=>j.id===params.id)
         if (!job?.baseline) throw new Error('尚未采集此功能的基线。')
-        const result=await inspect(job.workspace,job.scope,job.baseline)
+        const result=await inspect(job.workspace,job.scope,job.baseline,{includeDiff:true})
         const changed=job.evidence && result.fingerprint!==job.evidence.fingerprint
         return {diff:(changed?'工作区已变化，下方为实时差异，可能包含后续任务的修改。\n':'')+result.diff}
       }
-      if (method!=='action' && params.workspaceId!==ctx.id) throw new Error('工作区已切换，请刷新确认。')
       if (locks.has(ctx.id)) throw new Error('正在保存上一项操作，请稍后再试。')
       locks.set(ctx.id,true)
       try {
         if (method==='configure') await configure(ctx,params)
         if (method==='submit') submit(ctx,required(params.goal,'需求',8000))
+        if (method==='dismissPlan') {
+          if (ctx.busy || !ctx.plan || ctx.plan.id!==params.id) throw new Error('规划状态已改变，请刷新。')
+          const previous=ctx.plan
+          ctx.plan=null
+          try { await ctx.save() }
+          catch (error) { ctx.plan=previous; throw error }
+          schedule(ctx)
+        }
         if (method==='action') await action(ctx,params)
         return snapshot(ctx)
       } finally { locks.delete(ctx.id) }

@@ -3,7 +3,7 @@
   "manifestVersion": 2,
   "id": "agent-supervisor",
   "name": "Orca Supervisor",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "在 Orca 内绑定主控会话，委派多 Agent 开发、监看工作区差异、逐项验收并在三轮纠偏后接管。",
   "repository": "https://github.com/CodeFarmerier/Orca-Supervisor",
   "engines": { "orca": ">=1.4.306" },

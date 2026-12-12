@@ -73,6 +73,10 @@
         <small id="submitHint" class="grow"></small>
         <button type="submit" id="submit" class="primary" disabled>智能委派</button>
       </div>
+      <div id="planRecovery" class="message warn stack" hidden>
+        <small>有未确认的只读规划。恢复会查询原请求。若已在主控中核实不能恢复，可结束跟踪并保留草稿。此操作不会中断主控。</small>
+        <button type="button" id="dismissPlan" class="danger">已核实，结束跟踪此规划</button>
+      </div>
     </form>
     <div class="workspace">
       <section aria-label="功能队列" class="stack">
