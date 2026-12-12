@@ -102,7 +102,7 @@ function workspace(orca, info, signal, history) {
     writes=writes.then(persist,persist)
     return writes
   }
-  const index=(jobs,plan)=>put(key,{config:ctx.config,ids:jobs.map(j=>j.id),root:ctx.root,anchor:ctx.anchor,plan})
+  const index=(jobs,plan)=>put(key,{config:ctx.config,ids:jobs.map(j=>j.id),root:ctx.root,anchor:ctx.anchor,progress:ctx.progress,plan})
   ctx.save = item=>enqueue(async()=>{
     if (item && !item.planning) await put('job.'+item.id,item)
     else await index(ctx.jobs,ctx.plan)
@@ -138,6 +138,7 @@ function workspace(orca, info, signal, history) {
       if (old.root!==ctx.root) throw new Error('工作区路径已改变，不能沿用旧的派工记录。')
       ctx.config=old.config
       ctx.anchor=old.anchor
+      ctx.progress=old.progress
       ctx.plan=old.plan
       if (ctx.plan) ctx.plan.error ||= '上次规划已中断，请核实原 Chat 后恢复。'
       ctx.jobs=old.jobs

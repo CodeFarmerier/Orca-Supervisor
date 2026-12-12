@@ -1,8 +1,8 @@
 import { randomUUID } from 'node:crypto'
 import { setTimeout as delay } from 'node:timers/promises'
 import { inspectRoot, capture, inspect, watchRoot, snapshotId, redact } from './evidence.mjs'
-import { ask, observe, bindDispatch, readWorkspace, readUsage, retire, settled } from './orca.mjs'
-import { required, selector, planPrompt, parsePlan, launchPrompt, reviewPrompt, overlaps } from './protocol.mjs'
+import { ask, canInspect, observe, bindDispatch, readWorkspace, readUsage, retire, settled } from './orca.mjs'
+import { required, selector, planPrompt, parsePlan, launchPrompt, progressPrompt, reviewPrompt, overlaps } from './protocol.mjs'
 
 const terminal = j => ['done','cancelled'].includes(j.phase)
 const running = new WeakSet()
@@ -59,6 +59,7 @@ async function beforeWrite(ctx,j) {
   checkBaseline(proof)
   if (!j.lastDispatch && !j.writeStarted && !j.sentTicket && proof.fingerprint!==snapshotId(j.baseline))
     throw new Error('派工前工作区已改变，请核实并恢复已确认的基线。')
+  if (j.step==='launch') j.launchFingerprint=proof.fingerprint
   return !j.intent
 }
 
@@ -182,6 +183,8 @@ async function launch(ctx,j) {
 async function attach(ctx,j,id) {
   const d = await bindDispatch(j,id)
   j.dispatch = d
+  j.unfinished=null
+  j.progressFinding=null
   j.usage = null
   j.needsDispatch = false
   j.candidate = null
@@ -197,6 +200,10 @@ async function attach(ctx,j,id) {
 async function monitor(ctx,j) {
   if (j.phase!=='working' && !j.intent) await change(ctx,j,'working','继续监督原派工 '+j.dispatch.id)
   let changed = true, nextScan = 0, lastNote = ''
+  let active=true, checking=false, finding=null, nextCheck=0
+  let inspected=j.launchFingerprint ?? snapshotId(j.baseline)
+  const dispatch=j.dispatch
+  const current=()=>active && !j.intent && j.dispatch===dispatch && !ctx.signal.aborted
   const stopWatch = watchRoot(j.workspace,()=>{changed=true})
   try {
     while (!j.intent) {
@@ -219,17 +226,23 @@ async function monitor(ctx,j) {
         j.afterExit = state === 'succeeded' ? 'review' : 'failure'
         return
       }
-      const waiting = info.observation?.agentWait || info.projection?.attention?.categories?.some(c=>c==='input'||c==='approval')
+      const attention=info.projection?.attention?.categories ?? []
+      const human=info.observation?.agentWait || attention.includes('approval')
+      const waiting=human || attention.includes('input')
       if (!waiting && info.projection?.liveness?.verdict==='exited')
         throw new Error('执行者已离线但派工尚未结束。请在 Orca 恢复后重试，或选择接管、终止。')
-      const note = waiting ? '执行者在等待用户输入，请查看 Orca。' :
+      const note = human ? '执行者在等待用户输入或审批，请查看 Orca。' :
+        waiting ? '执行者已向主控提问，等待原会话答复。' :
         info.projection?.stage?.modelWait ? '正在等待模型响应。' : info.dispatch.progressNote
       if (note && note !== lastNote) {
         lastNote=note
         event(j,redact(String(note)).slice(0,480))
         await ctx.save(j)
       }
-      if (changed || Date.now()>=nextScan) {
+      if (changed || finding || Date.now()>=nextScan) {
+        // A reply arriving during this scan needs a fresh scan of its own.
+        const received=finding
+        finding=null
         changed=false
         nextScan=Date.now()+25_000
         let proof
@@ -250,21 +263,65 @@ async function monitor(ctx,j) {
           j.step='retire'
           return
         }
+        if (received && current()) {
+          const {fingerprint,decision,summary}=received
+          if (fingerprint!==proof.fingerprint) {
+            event(j,'过程审查期间文件已更新，忽略旧结论。')
+          } else if (decision==='stop') {
+            j.progressFinding=summary
+            event(j,'主控发现偏离，停止当前派工后复核。'+summary)
+            j.afterExit='review'
+            j.step='retire'
+            return
+          } else {
+            event(j,decision==='continue' ? '主控过程审查 · '+summary : '本次过程审查未完成 · '+summary)
+          }
+          await ctx.save(j)
+        }
+        // Keep polling the worker and Git while the coordinator reads. Only the
+        // monitor may act on the result, after checking the same snapshot again.
+        if (current() && state==='ready' && !waiting && !checking && !finding && proof.files.length &&
+            proof.fingerprint!==inspected && Date.now()>=nextCheck && canInspect(ctx,j.lead)) {
+          const fingerprint=proof.fingerprint
+          inspected=fingerprint
+          nextCheck=Date.now()+60_000
+          checking=true
+          event(j,'已请求主控只读检查当前方向与代码风格。')
+          ctx.notify()
+          void ask(ctx,j,'progress',progressPrompt(j),current).then(reply=>{
+            if (!current()) return
+            if (!reply) {
+              inspected=null
+              event(j,'主控正在处理其他回合，本次抽查延后。')
+              ctx.notify()
+              return
+            }
+            if (!['continue','stop'].includes(reply.decision)) throw new Error('主控未返回过程审查决定。')
+            finding={fingerprint,decision:reply.decision,summary:redact(required(reply.summary,'过程审查说明',1000))}
+          }).catch(error=>{
+            if (current()) finding={fingerprint,decision:'unknown',summary:redact(error.message)}
+          }).finally(()=>{checking=false})
+        }
       }
       await delay(4500,undefined,{signal:ctx.signal})
     }
-  } finally { stopWatch() }
+  } finally { active=false; stopWatch() }
 }
 
 async function release(ctx,j) {
   await change(ctx,j,j.intent==='pause'?'pausing':'stopping','等待 Orca 确认写入者退出')
-  const outcome = await retire(ctx,j)
+  const {state,unfinished} = await retire(ctx,j)
+  if (unfinished) {
+    j.unfinished=unfinished
+    if (j.afterExit==='failure') j.afterExit='review'
+    event(j,'执行者报告未完成。'+unfinished)
+  }
   j.lastDispatch = j.dispatch.id
   j.dispatch=null
   j.ticket=null
   j.step=j.afterExit || 'launch'
   j.afterExit=null
-  event(j,'执行者已退出 · '+outcome)
+  event(j,'执行者已退出 · '+state)
   await ctx.save(j)
 }
 
@@ -284,8 +341,16 @@ async function review(ctx,j,write) {
   const proof = await examine(ctx,j)
   checkBaseline(proof)
   if (!write && j.reviewFingerprint !== proof.fingerprint) throw new Error('审查期间工作区发生变化，需重新验收。')
-  if (reply.decision === 'blocked') throw new Error(summary)
+  const reportedFailure=j.unfinished && !write && !j.writeStarted
+  if (reply.decision === 'blocked') {
+    if (reportedFailure) {
+      j.feedback=summary
+      j.step='launch'
+    }
+    throw new Error(summary)
+  }
   if (!['pass','fix'].includes(reply.decision)) throw new Error('主控未返回明确的验收决定。')
+  if (reportedFailure && reply.decision==='pass') throw new Error('执行者明确报告未完成，请核实失败原因后重新验收或由主控接管。')
   if (resumingWrite) {
     event(j,'原主控写入回合已结束，重新只读核对当前工作区。')
     await ctx.save(j)
@@ -306,6 +371,12 @@ async function review(ctx,j,write) {
   }
   j.feedback = summary + (failed.length ? '。未通过的检查：'+failed.map(c=>c.name).join('、') : '')
   if (write || j.writeStarted) throw new Error('主控尚未解决，重试仅复核。如需继续修改请选择主控接管。'+j.feedback)
+  if (reportedFailure && j.nextRound) {
+    // A fast worker can report failure before the first ready poll.
+    j.round=j.nextRound
+    j.nextRound=null
+    event(j,'主控确认第 '+j.round+' 轮纠偏未解决代码问题。')
+  }
   if (j.round>=3) {
     j.step='write'
     event(j,'三轮纠偏后仍未通过，本功能改由原主控亲自完成。')

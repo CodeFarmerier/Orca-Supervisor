@@ -68,14 +68,42 @@ function extract(entries, nonce) {
 
 // One in-flight prompt per coordinator. Independent dispatched workers continue concurrently.
 const lanes = new Map()
+export function canInspect(ctx,lead) {
+  // An expired read-only turn is reconciled by ask before any new send.
+  return !lanes.has(lead) && ![ctx.plan,...ctx.jobs].some(item=>item?.lead===lead &&
+    item.pending && !['done','cancelled'].includes(item.phase))
+}
+
 export function ask(ctx, item, kind, prompt, beforeSend) {
   const lead = item.lead
+  // Keep only the read-only turn's receipt. It can delay the next prompt,
+  // but never replaces the dispatch's request or delays worker-stop.
+  if (kind==='progress') item={lead,leadAgent:item.leadAgent}
+  const saveRequest=async()=>{
+    if (kind!=='progress') return ctx.save(item)
+    const requestId=item.pending?.requestId || item.pending?.retryId
+    if (requestId) {
+      ctx.progress={lead,requestId}
+      await ctx.save()
+    }
+  }
   const previous = lanes.get(lead) ?? Promise.resolve()
   const execute = async () => {
     const signal = ctx.signal
     signal.throwIfAborted()
     const binding = (await chats(ctx.root)).find(a => a.id === lead)
     if (!binding || binding.agent !== item.leadAgent) throw new Error('原主控不在绑定工作区，请重新打开该 Chat。')
+    if (kind==='progress' && binding.state!=='done') return null
+    if (ctx.progress?.lead===lead) {
+      const id=ctx.progress.requestId
+      const earlier=await command(['agent','wait',id,'--timeout','10'],signal)
+      if (earlier.requestId!==id || (earlier.orcaSessionId && session(earlier.orcaSessionId)!==lead))
+        throw new Error('过程审查回执与主控不匹配。')
+      if (earlier.status==='timed_out' || (earlier.status!=='done' && earlier.status!=='refused' && binding.state!=='done'))
+        throw new Error('上次只读抽查尚未确认结束，请在原主控 Chat 核实并处理审批后重试。')
+      ctx.progress=null
+      await ctx.save()
+    }
     let op = item.pending
     let msg = op?.message
     if (op && op.kind !== kind) throw new Error('上个主控请求尚未确认。')
@@ -97,7 +125,7 @@ export function ask(ctx, item, kind, prompt, beforeSend) {
         throw new Error('消息超过 Windows 命令行长度限制，请缩小功能范围。')
       op = item.pending = { kind, nonce, requestId: null }
       if (kind==='launch') item.sentTicket=item.ticket
-      try { await ctx.save(item) }
+      try { await saveRequest() }
       catch (error) {
         item.pending=null
         if (kind==='launch') item.sentTicket=null
@@ -125,7 +153,7 @@ export function ask(ctx, item, kind, prompt, beforeSend) {
           op.retryId=error.retryId
           op.message=msg
         }
-        await ctx.save(item)
+        await saveRequest()
         throw error
       }
       if (sent.status !== 'accepted' || !sent.receipt?.requestId || session(sent.receipt.orcaSessionId) !== lead)
@@ -135,17 +163,21 @@ export function ask(ctx, item, kind, prompt, beforeSend) {
       delete op.retryId
       op.requestId = sent.receipt.requestId
       op.chat=sent.receipt.chat
-      await ctx.save(item)
+      await saveRequest()
     }
+    const deadline=Date.now()+60_000
     for (;;) {
       const result = await command(['agent','wait',op.requestId,'--timeout','30'],signal)
       if (result.requestId !== op.requestId || (result.orcaSessionId && session(result.orcaSessionId) !== lead))
         throw new Error('主控会话或请求标识不一致。')
       if (result.status === 'timed_out') {
         if (result.blockedOn) throw new Error('主控正在等待用户审批或回答，请在原会话处理后点重试。')
+        if (kind==='progress' && (!beforeSend() || Date.now()>=deadline))
+          throw new Error('主控抽查仍未结束，已保存回执。后续请求将先核实该回合。')
         await delay(350, undefined, {signal})
         continue
       }
+      if (kind==='progress' && (result.status==='done' || result.status==='refused')) ctx.progress=null
       if (result.status !== 'done' || result.outcome !== 'success' || result.turn !== 'own') {
         if (kind==='write' && result.status==='done') {
           item.writeStarted=true
@@ -185,6 +217,18 @@ export function ask(ctx, item, kind, prompt, beforeSend) {
 
 export const settled = state => ['succeeded','failed','stopped','abandoned'].includes(state)
 const validId = s => typeof s === 'string' && /^[a-zA-Z0-9_-]{4,180}$/.test(s)
+
+// Orca also uses failed for setup, provider and transport failures. Only a
+// worker_done report is evidence that the worker handed back unfinished work.
+function unfinishedReport(info) {
+  if (info.worker.state!=='failed' || !info.dispatch.lastFailure) return null
+  let report
+  try { report=JSON.parse(info.dispatch.lastFailure) }
+  catch { return null }
+  if (report?.provenance!=='worker_report' || report.outcome!=='failed') return null
+  const text=[report.subject,report.body].filter(s=>typeof s==='string').join('\n')
+  return redact(text).slice(0,1000) || '执行者报告未完成，未提供详细原因。'
+}
 
 export async function observe(job, id = job.dispatch.id) {
   if (!validId(id)) throw new Error('无效的 Dispatch ID。')
@@ -274,7 +318,7 @@ export async function retire(ctx, job) {
     if (i) info = await observe(job)
     if (settled(info.worker.state) && info.projection?.liveness?.verdict === 'exited' && !info.projection.stage?.backgroundWait) {
       await verifyExitGroup(ctx,job)
-      return info.worker.state
+      return {state:info.worker.state,unfinished:unfinishedReport(info)}
     }
     const action = settled(info.worker.state) ? 'worker-release' : 'worker-stop'
     if (!attempted.has(action)) {
