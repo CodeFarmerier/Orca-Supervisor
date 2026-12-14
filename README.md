@@ -80,7 +80,7 @@ npm install                 # type declarations only
 npm run typecheck
 muyu plugin validate .
 muyu plugin dev load .      # first load needs --approve <fingerprint>
-muyu plugin dev request . state     # what the supervisor is tracking
+muyu plugin dev request . supervisor.state   # what the supervisor is tracking
 muyu plugin logs local.muyu-supervisor
 ```
 

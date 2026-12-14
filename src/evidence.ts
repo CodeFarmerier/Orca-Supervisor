@@ -28,6 +28,8 @@ export type Evidence = {
   head: string
   /** Hash of every file Git reports as changed relative to HEAD, for later comparisons. */
   hashes: [string, string][]
+  /** Files whose diff was cut off or left out because the preview hit its size limit. */
+  unshown: string[]
 }
 
 /** Files whose content differs between two hash lists. */
@@ -155,7 +157,8 @@ async function preview(root: string, head: string, file: string, entry: Entry | 
 
 export type Since = { copies: string; hashes: [string, string][] }
 
-export async function inspect(baseline: Baseline, scope: string[], includeDiff: boolean, since?: Since): Promise<Evidence> {
+/** `carry`: files a previous review could not show (truncated); shown again against HEAD. */
+export async function inspect(baseline: Baseline, scope: string[], includeDiff: boolean, since?: Since, carry: string[] = []): Promise<Evidence> {
   const { dir, head, entries } = await snapshot(baseline.root)
   const before = new Map(baseline.files)
   const files = [...new Set([...before.keys(), ...entries.keys()])]
@@ -198,22 +201,30 @@ export async function inspect(baseline: Baseline, scope: string[], includeDiff: 
 
   const hashes: [string, string][] = [...entries].map(([n, e]) => [n, e.hash])
   let diff = ''
+  let unshown: string[] = []
   if (includeDiff) {
-    const targets = since ? changedBetween(since.hashes, hashes).filter((f) => files.includes(f) || before.has(f)) : files
+    const delta = since ? changedBetween(since.hashes, hashes).filter((f) => files.includes(f) || before.has(f)) : files
+    const carried = carry.filter((f) => files.includes(f) && !delta.includes(f))
+    const targets = [...delta, ...carried]
     const earlier = new Map(since?.hashes ?? [])
-    for (const file of targets) {
-      const text = since && earlier.has(file)
+    for (const [i, file] of targets.entries()) {
+      const text = since && earlier.has(file) && !carried.includes(file)
         ? await since_(dir, head, since.copies, file, entries.get(file))
         : await preview(dir, head, file, entries.get(file))
-      diff += `\n--- ${file}\n${text}\n`
+      diff += `\n--- ${file}${carried.includes(file) ? ' (not fully shown before; against HEAD)' : ''}\n${text}\n`
       if (diff.length > previewLimit) {
-        diff = diff.slice(0, previewLimit) + '\n… preview truncated; read the worktree for the rest.'
+        // A file that was already carried once and still does not fit is not carried again.
+        const tooLarge = carried.includes(file)
+        unshown = targets.slice(tooLarge ? i + 1 : i)
+        diff = diff.slice(0, previewLimit) + (tooLarge
+          ? `\n… ${file} is too large to show in full; read it in the worktree.`
+          : '\n… preview truncated; the rest follows in the next review, or read the worktree.')
         break
       }
     }
   }
   const fingerprint = digest(JSON.stringify([head, hashes]))
-  return { files, outside, checks, diff: diff.trimStart(), fingerprint, head, hashes }
+  return { files, outside, checks, diff: diff.trimStart(), fingerprint, head, hashes, unshown }
 }
 
 // Diff a file against the copy saved at the previous review.

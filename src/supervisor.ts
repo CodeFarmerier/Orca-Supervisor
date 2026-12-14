@@ -49,6 +49,8 @@ export type Job = {
   /** File hashes when the current dispatch began, to check the worker's own report. */
   dispatchBase: [string, string][]
   reviewedDispatch: string | null
+  /** Files the last review could not show in full; the next review shows them. */
+  unshown?: string[]
   pending: Pending | null
   log: { at: number; text: string }[]
   /** Latest inspection, for the panel. */
@@ -91,13 +93,17 @@ export class Supervisor {
     const saved = (await this.orca.storage.get('state')) as State | null
     if (saved?.jobs) this.state = saved
     await this.loadSettings()
-    this.orca.settings.onDidChange(() => {
+    try {
+      this.orca.settings.onDidChange(() => {
       void this.loadSettings().then(() => {
         this.ignored.clear()
         this.changed()
         if (config.enabled) this.enqueue(() => this.refresh())
       })
     })
+    } catch {
+      // No settings access: defaults stay in force.
+    }
     for (const job of this.state.jobs) if (active(job)) this.watch(job)
     this.intervals.push(setInterval(() => this.enqueue(() => this.refresh()), config.tickMs))
     this.intervals.push(setInterval(() => this.enqueue(() => this.readInbox()), config.inboxPollMs))
@@ -112,7 +118,14 @@ export class Supervisor {
   }
 
   private async loadSettings(): Promise<void> {
-    const s = (await this.orca.settings.get()) as Record<string, unknown>
+    let s: Record<string, unknown>
+    try {
+      s = (await this.orca.settings.get()) as Record<string, unknown>
+    } catch (error: any) {
+      // e.g. a dev reload before `settings:own` is approved: run with the defaults.
+      this.orca.log(`settings unavailable, using defaults: ${error?.message ?? error}`)
+      return
+    }
     config.enabled = s.enabled !== false
     const interval = Number(s.reviewIntervalSeconds)
     if (interval >= 15) config.minReviewIntervalMs = interval * 1000
@@ -383,18 +396,22 @@ export class Supervisor {
       const wait = job.lastReportAt + config.minReviewIntervalMs - Date.now()
       if (wait > 0) return this.schedule(job.root, wait)
     }
-    ev = await inspect(job.baseline, job.scope, true, this.since(job))
+    ev = await this.evidence(job)
     await this.mail(job, 'progress', ev)
   }
 
   private async delivery(job: Job, workerState: string): Promise<void> {
     if (job.reviewedDispatch === job.dispatchId) return
-    const ev = await inspect(job.baseline, job.scope, true, this.since(job))
+    const ev = await this.evidence(job)
     ev.checks.push(await this.claims(job, ev))
     job.phase = 'review'
     job.reviewedDispatch = job.dispatchId
     this.unwatchIfIdle(job.root)
     await this.mail(job, 'delivery', ev, workerState)
+  }
+
+  private evidence(job: Job) {
+    return inspect(job.baseline, job.scope, true, this.since(job), job.unshown ?? [])
   }
 
   private since(job: Job) {
@@ -443,6 +460,7 @@ export class Supervisor {
       job.reported = ev.hashes
       job.checks = ev.checks
       job.files = ev.files
+      job.unshown = ev.unshown
       await saveCopies(job.root, copiesOf(job), ev.files).catch((e) => this.orca.log(`copies: ${e.message}`))
     }
     job.lastReportAt = Date.now()
