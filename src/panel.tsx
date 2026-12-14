@@ -26,7 +26,7 @@ import {
   type Tone
 } from 'orca'
 import { langOf, t, type Args } from './i18n'
-import type { CheckView, JobView, SupervisorView } from './protocol'
+import type { CheckView, JobView, LessonView, StatsView, SupervisorView } from './protocol'
 
 const state = atom<SupervisorView | null>(null)
 const error = atom<string | null>(null)
@@ -62,6 +62,8 @@ const isActive = (j: JobView) => j.phase === 'working' || j.phase === 'review' |
 const checkLabel = (c: CheckView) => (c.id ? tr('check.' + c.id) : c.name)
 const checkDetail = (c: CheckView) => (c.key ? tr(c.key, c.args) : c.detail)
 const logText = (e: JobView['log'][number]) => (e.key ? tr(e.key, e.args) : e.text)
+const pct = (n: number, d: number) => (d ? `${Math.round((n / d) * 100)}%` : '–')
+const minutes = (ms: number) => (ms >= 60_000 ? `${Math.round(ms / 60_000)} min` : `${Math.round(ms / 1000)} s`)
 
 function Checks({ checks }: { checks: CheckView[] }) {
   if (!checks.length) return <Text muted size="xs">{tr('panel.noInspection')}</Text>
@@ -78,6 +80,15 @@ function ActiveJob({ job, maxRounds }: { job: JobView; maxRounds: number }) {
           <Badge tone={job.rounds >= maxRounds ? 'danger' : job.rounds ? 'warning' : 'neutral'}>
             {tr('badge.rounds', { n: job.rounds, max: maxRounds })}
           </Badge>
+          {job.escalations ? <Badge tone="warning">{tr('badge.escalated', { n: job.escalations })}</Badge> : null}
+          {job.blocked ? <Badge tone="danger">{tr('badge.blocked', { detail: job.blocked })}</Badge> : null}
+          {job.humanWait ? <Badge tone="danger">{tr('badge.humanWait')}</Badge> : null}
+          {job.gating ? <Badge tone="accent">{tr('badge.gating')}</Badge> : job.checkCmds.length ? <Badge>{tr('badge.checks', { n: job.checkCmds.length })}</Badge> : null}
+          {job.cross ? (
+            <Badge tone={job.cross.edited ? 'danger' : job.cross.done ? 'success' : 'accent'}>
+              {tr(job.cross.edited ? 'badge.crossEdited' : job.cross.done ? 'badge.crossDone' : 'badge.cross')}
+            </Badge>
+          ) : null}
           {job.dispatchCount > 1 ? <Badge>{tr('badge.dispatches', { n: job.dispatchCount })}</Badge> : null}
           {job.scope.includes('.') ? null : <Badge>{tr('badge.scope', { scope: job.scope.join(', ') })}</Badge>}
         </Row>
@@ -99,6 +110,17 @@ function ActiveJob({ job, maxRounds }: { job: JobView; maxRounds: number }) {
           </Text>
         ) : null}
         <Checks checks={job.checks} />
+        {job.gate.length ? (
+          <KeyValue
+            label={tr('panel.gate')}
+            items={job.gate.map((g) => ({
+              label: g.command,
+              value: tr(g.ok ? 'gate.pass' : 'gate.fail', { command: '', code: g.code ?? '-', s: Math.round(g.ms / 1000) }).trim(),
+              tone: g.ok ? 'success' : 'danger',
+              code: true
+            }))}
+          />
+        ) : null}
         <Collapsible title={tr('panel.history')}>
           <Stack gap="xs">
             {[...job.log].reverse().map((entry) => (
@@ -135,12 +157,90 @@ function ActiveJob({ job, maxRounds }: { job: JobView; maxRounds: number }) {
   )
 }
 
+function Lane({ title, tone, jobs, maxRounds }: { title: string; tone: Tone; jobs: JobView[]; maxRounds: number }) {
+  if (!jobs.length) return null
+  return (
+    <Stack gap="sm">
+      <Row gap="xs" align="center">
+        <Text weight="semibold">{title}</Text>
+        <Badge tone={tone}>{String(jobs.length)}</Badge>
+      </Row>
+      {jobs.map((job) => (
+        <ActiveJob job={job} maxRounds={maxRounds} />
+      ))}
+    </Stack>
+  )
+}
+
+function Lessons({ lessons }: { lessons: LessonView[] }) {
+  return (
+    <Collapsible title={tr('panel.lessons', { n: lessons.length })}>
+      {lessons.length ? (
+        <Stack gap="xs">
+          {lessons.map((l) => (
+            <Row justify="between" align="start" gap="sm">
+              <Stack gap="none">
+                <Text size="xs">{l.text}</Text>
+                <Text size="xs" muted>
+                  {tr('panel.lessonItem', { repo: l.repoName || l.repo, count: l.count, source: tr('source.' + l.source) })}
+                </Text>
+              </Stack>
+              <Button size="xs" variant="ghost" icon="delete" tooltip={tr('btn.deleteLesson')} onPress={() => plugin.request('supervisor.lessons.delete', { id: l.id }).then(load)}>
+                {tr('btn.deleteLesson')}
+              </Button>
+            </Row>
+          ))}
+        </Stack>
+      ) : (
+        <Text size="xs" muted>{tr('panel.lessons.empty')}</Text>
+      )}
+    </Collapsible>
+  )
+}
+
+function Metrics({ stats }: { stats: StatsView[] }) {
+  return (
+    <Collapsible title={tr('panel.metrics')}>
+      {stats.length ? (
+        <Stack gap="sm">
+          {stats.map((s) => (
+            <KeyValue
+              label={s.agent}
+              items={[
+                { label: tr('metric.finished'), value: s.finished },
+                { label: tr('metric.firstPass'), value: pct(s.firstPass, s.finished), tone: s.finished && s.firstPass / s.finished >= 0.7 ? 'success' : 'warning' },
+                { label: tr('metric.rounds'), value: s.rounds },
+                { label: tr('metric.escalations'), value: s.escalations },
+                { label: tr('metric.takeovers'), value: s.takeovers, tone: s.takeovers ? 'danger' : 'neutral' },
+                { label: tr('metric.replans'), value: s.replans },
+                { label: tr('metric.mismatches'), value: s.mismatches, tone: s.mismatches ? 'warning' : 'neutral' },
+                { label: tr('metric.stalls'), value: s.stalls },
+                { label: tr('metric.gateFailures'), value: s.gateFailures },
+                { label: tr('metric.duration'), value: s.finished ? minutes(s.durationMs / s.finished) : '–' }
+              ]}
+            />
+          ))}
+          <Button size="xs" variant="ghost" icon="delete" onPress={() => plugin.request('supervisor.metrics.reset').then(load)}>
+            {tr('btn.resetMetrics')}
+          </Button>
+        </Stack>
+      ) : (
+        <Text size="xs" muted>{tr('panel.metrics.empty')}</Text>
+      )}
+    </Collapsible>
+  )
+}
+
 export default function Panel() {
   const view = read(state)
   const failure = read(error)
   if (failure) return <Callout tone="danger" title={tr('panel.unavailable')}>{failure}</Callout>
   if (!view) return <Text muted>{tr('panel.loading')}</Text>
+  const s = view.settings
   const live = view.jobs.filter(isActive)
+  const needsYou = live.filter((j) => j.needsYou)
+  const coordinator = live.filter((j) => !j.needsYou && (j.pending || j.phase === 'review' || j.phase === 'takeover'))
+  const working = live.filter((j) => !needsYou.includes(j) && !coordinator.includes(j))
   const done = view.jobs.filter((j) => !isActive(j))
   return (
     <Stack gap="md">
@@ -148,20 +248,30 @@ export default function Panel() {
         <Heading level={2}>{tr('panel.title')}</Heading>
         <Switch label={tr('panel.toggle')} checked={view.enabled} onChange={(on) => void settings.set('enabled', on)} />
       </Row>
-      <Text size="xs" muted>
-        {tr('panel.summary', {
-          interval: view.settings.reviewIntervalSeconds,
-          rounds: view.settings.maxRounds,
-          agents: view.settings.agents || tr('panel.agentsAll')
-        })}
-      </Text>
+      <Stack gap="none">
+        <Text size="xs" muted>
+          {tr('panel.summary', { interval: s.reviewIntervalSeconds, rounds: s.maxRounds, agents: s.agents || tr('panel.agentsAll') })}
+        </Text>
+        <Text size="xs" muted>
+          {tr('panel.settingsLine2', {
+            stall: s.stallMinutes,
+            agent: s.escalateAgent && s.escalateAfterRounds ? s.escalateAgent : tr('escalate.off'),
+            after: s.escalateAfterRounds,
+            cross: tr('cross.' + s.crossReview)
+          })}
+        </Text>
+      </Stack>
       {!view.enabled ? (
         <Callout tone="warning" title={tr('panel.paused.title')}>
           {tr('panel.paused.body')}
         </Callout>
       ) : null}
       {live.length ? (
-        live.map((job) => <ActiveJob job={job} maxRounds={view.settings.maxRounds} />)
+        <Stack gap="md">
+          <Lane title={tr('lane.needsYou')} tone="danger" jobs={needsYou} maxRounds={s.maxRounds} />
+          <Lane title={tr('lane.coordinator')} tone="warning" jobs={coordinator} maxRounds={s.maxRounds} />
+          <Lane title={tr('lane.working')} tone="accent" jobs={working} maxRounds={s.maxRounds} />
+        </Stack>
       ) : (
         <EmptyState icon="activity" title={tr('panel.empty.title')} description={tr('panel.empty.body')} />
       )}
@@ -171,18 +281,15 @@ export default function Panel() {
             {done.map((job) => (
               <ListItem
                 title={job.title}
-                description={tr('panel.finishedItem', {
-                  phase: tr('phase.' + job.phase),
-                  rounds: job.rounds,
-                  agent: job.agent,
-                  root: job.root
-                })}
+                description={tr('panel.finishedItem', { phase: tr('phase.' + job.phase), rounds: job.rounds, agent: job.agent, root: job.root })}
                 icon={job.phase === 'passed' ? 'check' : 'close'}
               />
             ))}
           </List>
         </Collapsible>
       ) : null}
+      <Lessons lessons={view.lessons} />
+      <Metrics stats={view.stats} />
       {view.handle ? (
         <Text size="xs" muted>
           {tr('panel.mailbox', { handle: view.handle })}

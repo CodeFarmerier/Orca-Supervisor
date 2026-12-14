@@ -13,6 +13,8 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
   orca.panels.handle('supervisor.forget', ({ id }) => s.forget(id))
   orca.panels.handle('supervisor.reviewNow', ({ id }) => s.reviewNow(id))
   orca.panels.handle('supervisor.locale', ({ locale }) => s.setLocale(locale))
+  orca.panels.handle('supervisor.lessons.delete', ({ id }) => s.deleteLesson(id))
+  orca.panels.handle('supervisor.metrics.reset', () => s.resetMetrics())
   orca.commands.register('status', () => s.summary())
   orca.commands.register('toggle', async () => {
     const { enabled } = (await orca.settings.get()) as { enabled?: boolean }

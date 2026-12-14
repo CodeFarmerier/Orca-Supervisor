@@ -2,9 +2,9 @@
   "manifestVersion": 2,
   "id": "muyu-supervisor",
   "name": "Muyu Supervisor",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "repository": "https://github.com/CodeFarmerier/Orca-Supervisor",
-  "description": "Supervises Muyu orchestration workers: checks their Git changes while they work, asks the coordinator to review, counts correction rounds and calls a takeover after the limit.",
+  "description": "Supervises Muyu orchestration workers: reviews their changes while they work, runs the task's checks, raises stall alerts, counts correction rounds, escalates to a stronger worker and calls a takeover at the limit.",
   "engines": {
     "orca": ">=1.4.248"
   },
@@ -22,13 +22,28 @@
       }
     ],
     "commands": [
-      { "id": "status", "title": "Muyu Supervisor: Show status" },
-      { "id": "toggle", "title": "Muyu Supervisor: Pause or resume" }
+      {
+        "id": "status",
+        "title": "Muyu Supervisor: Show status"
+      },
+      {
+        "id": "toggle",
+        "title": "Muyu Supervisor: Pause or resume"
+      }
     ],
     "statusBarItems": [
-      { "id": "supervisor", "icon": "activity", "text": "Supervisor", "command": "status" }
+      {
+        "id": "supervisor",
+        "icon": "activity",
+        "text": "Supervisor",
+        "command": "status"
+      }
     ],
-    "events": [{ "on": "agent.status.changed" }],
+    "events": [
+      {
+        "on": "agent.status.changed"
+      }
+    ],
     "settings": [
       {
         "key": "enabled",
@@ -61,14 +76,97 @@
         "type": "string",
         "default": "",
         "placeholder": "dsh"
+      },
+      {
+        "key": "stallMinutes",
+        "title": "Stall alert after (minutes)",
+        "description": "Alert the coordinator when a live worker has changed no files for this long. Loops, a worker waiting on a human and a worker that vanished are reported at once.",
+        "type": "integer",
+        "default": 10,
+        "minimum": 1,
+        "maximum": 240
+      },
+      {
+        "key": "escalateAgent",
+        "title": "Stronger worker for escalation",
+        "description": "Muyu agent id the coordinator is told to hand a failing task to before taking it over, such as codex or claude. Empty turns escalation off.",
+        "type": "string",
+        "default": "codex",
+        "placeholder": "codex"
+      },
+      {
+        "key": "escalateModel",
+        "title": "Model for the stronger worker",
+        "description": "Optional model id passed with --model. Empty uses the agent's default.",
+        "type": "string",
+        "default": ""
+      },
+      {
+        "key": "escalateAfterRounds",
+        "title": "Offer escalation after (rounds)",
+        "description": "Correction rounds a worker must have used before escalation is offered. 0 turns it off.",
+        "type": "integer",
+        "default": 2,
+        "minimum": 0,
+        "maximum": 10
+      },
+      {
+        "key": "crossReview",
+        "title": "Second reviewer",
+        "description": "Ask for an independent reviewer from another model family before PASS: only for tasks with a line `Review: cross`, for every task, or never.",
+        "type": "string",
+        "default": "marked",
+        "enum": [
+          "marked",
+          "always",
+          "off"
+        ],
+        "enumLabels": [
+          "Tasks marked Review: cross",
+          "Every task",
+          "Off"
+        ]
+      },
+      {
+        "key": "crossReviewAgent",
+        "title": "Second reviewer agent",
+        "type": "string",
+        "default": "codex",
+        "placeholder": "codex"
+      },
+      {
+        "key": "checkTimeoutMinutes",
+        "title": "Check command timeout (minutes)",
+        "description": "Each `Check:` command from the task spec is stopped after this long.",
+        "type": "integer",
+        "default": 10,
+        "minimum": 1,
+        "maximum": 120
+      },
+      {
+        "key": "notifications",
+        "title": "Desktop notifications",
+        "description": "Notify you when a worker waits on a human, a task is BLOCKED, a review goes unanswered or a takeover starts.",
+        "type": "boolean",
+        "default": true
       }
     ]
   },
   "capabilities": [
-    { "kind": "agent:read" },
-    { "kind": "workspace:read" },
-    { "kind": "storage:own" },
-    { "kind": "settings:own" },
-    { "kind": "notifications:show" }
+    {
+      "kind": "agent:read"
+    },
+    {
+      "kind": "workspace:read"
+    },
+    {
+      "kind": "storage:own"
+    },
+    {
+      "kind": "settings:own"
+    },
+    {
+      "kind": "notifications:show"
+    }
   ]
 }

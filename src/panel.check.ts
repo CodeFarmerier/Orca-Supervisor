@@ -55,8 +55,18 @@ export default defineCheck({
         jobs: [
           job({ id: 'ctx_done', phase: 'passed', title: 'text utils', pending: null, rounds: 0 }),
           job({ id: 'ctx_take', phase: 'takeover', title: 'csv export', rounds: 3, pending: { messageId: 'm', seq: 6, kind: 'takeover', sentAt: now - 10_000 } }),
-          job({})
+          job({}),
+          job({ id: 'ctx_blocked', title: 'refund rules', blocked: 'needs the refund policy for partial refunds', pending: null })
         ]
+      },
+      ledger: {
+        lessons: [
+          { id: 'l1', repo: 'repo', repoName: 'demo', text: 'In worker_done, list every file you changed in filesModified.', source: 'auto', count: 3, firstAt: now, lastAt: now },
+          { id: 'l2', repo: 'repo', repoName: 'demo', text: 'Round money through a decimal-safe step; test 1.005 and 0.1+0.2.', source: 'coordinator', count: 1, firstAt: now, lastAt: now }
+        ],
+        stats: {
+          'dsh/["deepseek-official","deepseek-flash"]': { finished: 5, firstPass: 3, rounds: 4, escalations: 1, takeovers: 0, replans: 1, mismatches: 2, stalls: 1, gateFailures: 1, durationMs: 1500000 }
+        }
       }
     }
   },

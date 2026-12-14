@@ -19,21 +19,56 @@ export type JobView = {
   scope: string[]
   phase: 'working' | 'review' | 'passed' | 'takeover' | 'closed'
   rounds: number
+  escalations: number
   dispatchId: string
   dispatchCount: number
   startedAt: number
   lastReportAt: number
-  pending: { seq: number; kind: 'progress' | 'delivery' | 'takeover'; sentAt: number } | null
+  pending: { seq: number; kind: 'progress' | 'delivery' | 'takeover' | 'alert'; sentAt: number } | null
   checks: CheckView[]
   files: string[]
+  /** The task's `Check:` commands, run when the worker finishes. */
+  checkCmds: string[]
+  gating: boolean
+  gate: { command: string; ok: boolean; code: number | null; ms: number }[]
+  /** Something only the user can resolve: BLOCKED, a worker waiting on a human, an unanswered review. */
+  needsYou: boolean
+  blocked: string | null
+  humanWait: boolean
+  cross: { done: boolean; edited: boolean } | null
   log: { at: number; text: string; key?: string; args?: Record<string, string | number> }[]
 }
 
 export type SupervisorView = {
   enabled: boolean
   handle: string | null
-  settings: { reviewIntervalSeconds: number; maxRounds: number; agents: string }
+  settings: {
+    reviewIntervalSeconds: number
+    maxRounds: number
+    agents: string
+    stallMinutes: number
+    escalateAgent: string
+    escalateAfterRounds: number
+    crossReview: 'off' | 'marked' | 'always'
+  }
   jobs: JobView[]
+  lessons: LessonView[]
+  stats: StatsView[]
+}
+
+export type LessonView = { id: string; repo: string; repoName: string; text: string; source: 'coordinator' | 'auto'; count: number; lastAt: number }
+export type StatsView = {
+  agent: string
+  finished: number
+  firstPass: number
+  rounds: number
+  escalations: number
+  takeovers: number
+  replans: number
+  mismatches: number
+  stalls: number
+  gateFailures: number
+  durationMs: number
 }
 
 declare module 'orca' {
@@ -44,6 +79,10 @@ declare module 'orca' {
     'supervisor.forget': { input: { id: string }; output: boolean }
     /** Muyu's UI locale, which only panels can read; the worker uses it for the status bar etc. */
     'supervisor.locale': { input: { locale: string }; output: boolean }
+    /** Clear all per-agent metrics. */
+    'supervisor.metrics.reset': { output: boolean }
+    /** Forget one lesson. */
+    'supervisor.lessons.delete': { input: { id: string }; output: boolean }
     /** Send a progress review now, ignoring the interval and any unanswered review. */
     'supervisor.reviewNow': { input: { id: string }; output: boolean }
   }
