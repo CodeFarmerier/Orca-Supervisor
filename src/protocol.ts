@@ -1,7 +1,15 @@
 // The panel <-> worker contract, declared once: src/panel.tsx and src/worker.ts both read it.
 export {}
 
-export type CheckView = { name: string; status: 'pass' | 'fail' | 'warn' | 'info'; detail: string }
+/** `name`/`detail` are English; `id`/`key`/`args` (when present) are shown in Muyu's language. */
+export type CheckView = {
+  id?: string
+  key?: string
+  args?: Record<string, string | number>
+  name: string
+  status: 'pass' | 'fail' | 'warn' | 'info'
+  detail: string
+}
 
 export type JobView = {
   id: string
@@ -18,7 +26,7 @@ export type JobView = {
   pending: { seq: number; kind: 'progress' | 'delivery' | 'takeover'; sentAt: number } | null
   checks: CheckView[]
   files: string[]
-  log: { at: number; text: string }[]
+  log: { at: number; text: string; key?: string; args?: Record<string, string | number> }[]
 }
 
 export type SupervisorView = {
@@ -34,6 +42,8 @@ declare module 'orca' {
     'supervisor.state': { output: SupervisorView }
     /** Stop tracking one feature (the worker keeps running). */
     'supervisor.forget': { input: { id: string }; output: boolean }
+    /** Muyu's UI locale, which only panels can read; the worker uses it for the status bar etc. */
+    'supervisor.locale': { input: { locale: string }; output: boolean }
     /** Send a progress review now, ignoring the interval and any unanswered review. */
     'supervisor.reviewNow': { input: { id: string }; output: boolean }
   }

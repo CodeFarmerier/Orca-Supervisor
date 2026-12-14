@@ -6,6 +6,7 @@ import { createReadStream, watch, type Stats } from 'node:fs'
 import { copyFile, lstat, mkdir, readFile, readlink, realpath, rm } from 'node:fs/promises'
 import path from 'node:path'
 import { promisify } from 'node:util'
+import { list, t, type Args } from './i18n'
 
 const execute = promisify(execFile)
 const previewLimit = 12_000
@@ -18,7 +19,13 @@ const dependency =
 const digest = (data: string) => createHash('sha256').update(data).digest('hex')
 
 export type Baseline = { root: string; head: string; files: [string, string][] }
-export type Check = { name: string; status: 'pass' | 'fail' | 'warn' | 'info'; detail: string }
+/** `id`/`key`/`args` let the panel show a check in Muyu's language; `name`/`detail` are English. */
+export type Check = { id?: string; key?: string; args?: Args; name: string; status: 'pass' | 'fail' | 'warn' | 'info'; detail: string }
+
+/** Build a check; the English name and detail are kept for review mail and older panels. */
+export function check(id: string, status: Check['status'], key: string, args: Args = {}): Check {
+  return { id, key, args, status, name: t('en', 'check.' + id), detail: t('en', key, args) }
+}
 export type Evidence = {
   files: string[]
   outside: string[]
@@ -171,16 +178,20 @@ export async function inspect(baseline: Baseline, scope: string[], includeDiff: 
   const conflicts = [...entries].filter(([, e]) => e.type === 'u').map(([f]) => f)
   const dirtyModules = [...entries].filter(([, e]) => e.dirtySubmodule).map(([f]) => f)
   const checks: Check[] = []
-  const add = (name: string, status: Check['status'], detail: string) => checks.push({ name, status, detail })
-  const sample = (names: string[]) => names.slice(0, 5).join(', ') + (names.length > 5 ? ` and ${names.length - 5} more` : '')
+  const add = (id: string, status: Check['status'], key: string, args: Args = {}) => checks.push(check(id, status, key, args))
+  const sample = (names: string[]) => list(names)
 
-  add('HEAD', head === baseline.head ? 'pass' : 'fail', head === baseline.head ? head.slice(0, 12) : `moved from ${baseline.head.slice(0, 12)} to ${head.slice(0, 12)}: something was committed or checked out`)
-  if (!scope.includes('.')) add('scope', outside.length ? 'fail' : 'pass', outside.length ? `outside scope: ${sample(outside)}` : `${files.length} changed, all in scope`)
-  if (preexisting.length) add('pre-existing changes', 'warn', `${sample(preexisting)} already had uncommitted changes before dispatch; the diff below is against HEAD`)
-  if (dependencies.length) add('dependencies', 'warn', sample(dependencies))
-  if (sensitive.length) add('sensitive files', 'warn', `${sensitive.length} file(s) hidden; review locally`)
-  if (conflicts.length) add('merge conflicts', 'fail', sample(conflicts))
-  if (dirtyModules.length) add('submodules', 'fail', `dirty submodules cannot be checked file by file: ${sample(dirtyModules)}`)
+  if (head === baseline.head) add('head', 'pass', 'head.pass', { head: head.slice(0, 12) })
+  else add('head', 'fail', 'head.fail', { from: baseline.head.slice(0, 12), to: head.slice(0, 12) })
+  if (!scope.includes('.')) {
+    if (outside.length) add('scope', 'fail', 'scope.fail', { files: sample(outside) })
+    else add('scope', 'pass', 'scope.pass', { count: files.length })
+  }
+  if (preexisting.length) add('preexisting', 'warn', 'preexisting.warn', { files: sample(preexisting) })
+  if (dependencies.length) add('dependencies', 'warn', 'dependencies.warn', { files: sample(dependencies) })
+  if (sensitive.length) add('sensitive', 'warn', 'sensitive.warn', { count: sensitive.length })
+  if (conflicts.length) add('conflicts', 'fail', 'conflicts.fail', { files: sample(conflicts) })
+  if (dirtyModules.length) add('submodules', 'fail', 'submodules.fail', { files: sample(dirtyModules) })
 
   const tracked = files.filter((f) => entries.get(f)?.tracked)
   if (tracked.length) {
@@ -196,7 +207,7 @@ export async function inspect(baseline: Baseline, scope: string[], includeDiff: 
         if (await git(dir, [...diffArgs, '--check', ...flags, '--', ...batch], true)) bad = true
       }
     }
-    add('whitespace', bad ? 'fail' : 'pass', bad ? 'git diff --check found whitespace errors or conflict markers' : 'git diff --check is clean')
+    add('whitespace', bad ? 'fail' : 'pass', bad ? 'whitespace.fail' : 'whitespace.pass')
   }
 
   const hashes: [string, string][] = [...entries].map(([n, e]) => [n, e.hash])

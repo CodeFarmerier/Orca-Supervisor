@@ -66,6 +66,16 @@ to the same feature and keeps counting.
   correction rounds before takeover (default 3), and which agents to supervise (empty = all, e.g.
   `dsh`). A task opts out with a line `Supervise: off` in its spec.
 
+## Language
+
+The panel, status bar, palette command replies and notifications follow Muyu's interface language
+(Simplified Chinese or English). Panels can read Muyu's locale; the background worker cannot, so the
+panel passes it on each time it opens and the worker remembers it (before that, the system language
+is used). Checks and history are stored as message keys, so earlier entries switch language too.
+Review mail to the coordinator stays in English; the coordinator may answer with English keywords or
+Chinese ones (继续 = OK, 通过 = PASS, 修复 = FIX, 接管 = TAKEOVER, 完成 = DONE, 受阻 = BLOCKED). The
+panel tab title and the Settings page come from the manifest and stay in English.
+
 ## The mailbox terminal
 
 Muyu mail needs a sender identity, and a plugin has none, so the plugin opens a terminal tab titled

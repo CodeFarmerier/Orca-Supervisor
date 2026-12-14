@@ -12,11 +12,12 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
   orca.panels.handle('supervisor.state', () => s.snapshot())
   orca.panels.handle('supervisor.forget', ({ id }) => s.forget(id))
   orca.panels.handle('supervisor.reviewNow', ({ id }) => s.reviewNow(id))
+  orca.panels.handle('supervisor.locale', ({ locale }) => s.setLocale(locale))
   orca.commands.register('status', () => s.summary())
   orca.commands.register('toggle', async () => {
     const { enabled } = (await orca.settings.get()) as { enabled?: boolean }
     await orca.settings.set('enabled', enabled === false)
-    return enabled === false ? 'Muyu Supervisor resumed.' : 'Muyu Supervisor paused.'
+    return s.text(enabled === false ? 'cmd.resumed' : 'cmd.paused')
   })
   await s.start()
 }

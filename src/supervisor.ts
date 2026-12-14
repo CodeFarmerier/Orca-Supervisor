@@ -5,9 +5,10 @@ import type { OrcaWorkerApi } from 'orca/worker'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { muyu } from './cli'
+import { langOf, systemLocale, t, verdictAliases, type Args, type Lang } from './i18n'
 import type { JobView, SupervisorView } from './protocol'
 import {
-  capture, changedBetween, dropCopies, inspect, normalizeScope, saveCopies, watchRoot,
+  capture, changedBetween, check, dropCopies, inspect, normalizeScope, saveCopies, watchRoot,
   type Baseline, type Check, type Evidence
 } from './evidence'
 
@@ -52,7 +53,8 @@ export type Job = {
   /** Files the last review could not show in full; the next review shows them. */
   unshown?: string[]
   pending: Pending | null
-  log: { at: number; text: string }[]
+  /** `text` is English; `key`/`args` let the panel show the entry in Muyu's language. */
+  log: { at: number; text: string; key?: string; args?: Args }[]
   /** Latest inspection, for the panel. */
   checks?: Check[]
   files?: string[]
@@ -83,6 +85,8 @@ export class Supervisor {
   private timers = new Map<string, ReturnType<typeof setTimeout>>()
   private intervals: ReturnType<typeof setInterval>[] = []
   private lastRefresh = 0
+  /** Muyu's UI language as last reported by the panel (the worker cannot read it itself). */
+  private lang: Lang = langOf(systemLocale())
   /** Dispatches seen and deliberately not supervised (agent filter or `Supervise: off`). */
   private ignored = new Set<string>()
   private refreshTimer: ReturnType<typeof setTimeout> | undefined
@@ -92,6 +96,8 @@ export class Supervisor {
   async start(): Promise<void> {
     const saved = (await this.orca.storage.get('state')) as State | null
     if (saved?.jobs) this.state = saved
+    const locale = await this.orca.storage.get('locale')
+    if (typeof locale === 'string') this.lang = langOf(locale)
     await this.loadSettings()
     try {
       this.orca.settings.onDidChange(() => {
@@ -164,12 +170,34 @@ export class Supervisor {
     }
   }
 
+  /** The panel reports Muyu's locale each time it opens. */
+  async setLocale(locale: string): Promise<boolean> {
+    const lang = langOf(locale)
+    await this.orca.storage.set('locale', locale)
+    if (lang === this.lang) return false
+    this.lang = lang
+    this.changed()
+    return true
+  }
+
+  text(key: string, args?: Args): string {
+    return t(this.lang, key, args)
+  }
+
   summary(): string {
     const live = this.state.jobs.filter(active)
-    if (!config.enabled) return 'Muyu Supervisor is paused.'
-    if (!live.length) return 'Muyu Supervisor: no features under supervision.'
+    if (!config.enabled) return this.text('sum.paused')
+    if (!live.length) return this.text('sum.none')
     return live
-      .map((j) => `${j.title} · ${j.phase} · rounds ${j.rounds}/${config.maxRounds}${j.pending ? ` · waiting on review #${j.pending.seq}` : ''}`)
+      .map((j) =>
+        this.text('sum.line', {
+          title: j.title,
+          phase: this.text('phase.' + j.phase),
+          rounds: j.rounds,
+          max: config.maxRounds,
+          waiting: j.pending ? this.text('sum.waiting', { seq: j.pending.seq }) : ''
+        })
+      )
       .join('\n')
   }
 
@@ -180,7 +208,7 @@ export class Supervisor {
       job.pending = null
       job.lastReportAt = 0
       job.lastFingerprint = null
-      this.note(job, 'review requested from the panel')
+      this.note(job, 'log.reviewRequested')
       await this.progress(job)
       return true
     })
@@ -195,7 +223,7 @@ export class Supervisor {
     void this.orca.host
       .call('statusBar.update', {
         id: 'supervisor',
-        text: !config.enabled ? 'Supervisor off' : live.length ? `Supervising ${live.length}` : 'Supervisor',
+        text: !config.enabled ? this.text('sb.off') : live.length ? this.text('sb.supervising', { n: live.length }) : this.text('sb.idle'),
         tone: !config.enabled ? 'neutral' : takeover ? 'danger' : waiting ? 'warning' : live.length ? 'accent' : 'neutral',
         tooltip: this.summary()
       })
@@ -206,7 +234,7 @@ export class Supervisor {
     return this.enqueue(async () => {
       const job = this.state.jobs.find((j) => j.id === id)
       if (!job) throw new Error(`no job ${id}`)
-      this.close(job, 'closed', 'tracking ended by the user')
+      this.close(job, 'closed', 'log.forgotten')
       await this.save()
       return true
     })
@@ -231,8 +259,9 @@ export class Supervisor {
     this.changed()
   }
 
-  private note(job: Job, text: string): void {
-    job.log.push({ at: Date.now(), text })
+  private note(job: Job, key: string, args?: Args): void {
+    const text = t('en', key, args)
+    job.log.push({ at: Date.now(), text, key, args })
     if (job.log.length > 100) job.log.shift()
     this.orca.log(`[${job.id}] ${text}`)
   }
@@ -305,7 +334,7 @@ export class Supervisor {
         parent.phase = 'working'
         parent.lastFingerprint = null
         parent.dispatchBase = parent.reported ?? parent.baseline.files
-        this.note(parent, `follow-up dispatch ${row.dispatchId} started`)
+        this.note(parent, 'log.followUp', { dispatch: row.dispatchId })
         this.watch(parent)
         changed = true
       } else if (running && row.workspace) {
@@ -374,7 +403,7 @@ export class Supervisor {
       log: []
     }
     this.state.jobs.push(job)
-    this.note(job, `supervising "${title}" in ${root} (scope: ${scope.join(', ')})`)
+    this.note(job, 'log.supervising', { title, root, scope: scope.join(', ') })
     this.watch(job)
     return job
   }
@@ -431,14 +460,12 @@ export class Supervisor {
     } catch (error: any) {
       this.orca.log(`report lookup failed: ${error.message}`)
     }
-    if (!claimed) return { name: 'worker report', status: 'info', detail: 'no filesModified in the worker report' }
+    if (!claimed) return check('report', 'info', 'report.none')
     const unreported = actual.filter((f) => !claimed!.includes(f))
     const untouched = claimed.filter((f) => !actual.includes(f))
-    if (!unreported.length && !untouched.length) return { name: 'worker report', status: 'pass', detail: `reported files match Git (${actual.length})` }
-    const parts = []
-    if (unreported.length) parts.push(`changed but not reported: ${unreported.join(', ')}`)
-    if (untouched.length) parts.push(`reported but unchanged this dispatch: ${untouched.join(', ')}`)
-    return { name: 'worker report', status: 'warn', detail: parts.join('; ') }
+    if (!unreported.length && !untouched.length) return check('report', 'pass', 'report.match', { count: actual.length })
+    const args = { unreported: unreported.join(', '), untouched: untouched.join(', ') }
+    return check('report', 'warn', unreported.length && untouched.length ? 'report.both' : unreported.length ? 'report.unreported' : 'report.untouched', args)
   }
 
   private async mail(job: Job, kind: Pending['kind'], ev: Evidence | null, workerState = ''): Promise<void> {
@@ -464,7 +491,8 @@ export class Supervisor {
       await saveCopies(job.root, copiesOf(job), ev.files).catch((e) => this.orca.log(`copies: ${e.message}`))
     }
     job.lastReportAt = Date.now()
-    this.note(job, `sent ${kind} review #${seq}${ev ? ` (${ev.files.length} files, ${ev.checks.filter((c) => c.status === 'fail').length} failing checks)` : ''}`)
+    if (ev) this.note(job, 'log.sent', { kind: '@kind.' + kind, seq, files: ev.files.length, failing: ev.checks.filter((c) => c.status === 'fail').length })
+    else this.note(job, 'log.sentNotice', { kind: '@kind.' + kind, seq })
     await this.save()
   }
 
@@ -540,47 +568,51 @@ export class Supervisor {
   }
 
   private async verdict(job: Job, seq: number, body: string): Promise<void> {
-    const word = body.match(/^[A-Za-z-]+/)?.[0]?.toUpperCase() ?? ''
-    const detail = body.slice(word.length).replace(/^\s*[:：-]\s*/, '')
+    // The first token is the verdict: an English keyword or a Chinese alias (通过, 修复, 接管 …).
+    const token = body.match(/^[^\s:：,，。.\-]+/)?.[0] ?? ''
+    const word = verdictAliases[token] ?? token.toUpperCase()
+    const detail = body.slice(token.length).replace(/^\s*[:：,，-]\s*/, '')
     const current = job.pending?.seq === seq
-    this.note(job, `coordinator replied to #${seq}: ${body.slice(0, 200)}`)
+    this.note(job, 'log.replied', { seq, body: body.slice(0, 200) })
     if (current) job.pending = null
     switch (word) {
       case 'OK':
         return
       case 'PASS':
-        if (job.phase === 'review') this.close(job, 'passed', 'accepted by the coordinator')
+        if (job.phase === 'review') this.close(job, 'passed', 'log.accepted')
         return
       case 'FIX':
         if (job.rounds >= config.maxRounds) {
           job.phase = 'takeover'
-          this.note(job, 'round limit reached')
+          this.note(job, 'log.roundLimit')
           return this.mail(job, 'takeover', null)
         }
         job.rounds++
         job.phase = 'working'
         job.lastFingerprint = null
         this.watch(job)
-        this.note(job, `correction round ${job.rounds}/${config.maxRounds}: ${detail}`)
+        this.note(job, 'log.round', { round: job.rounds, max: config.maxRounds, detail })
         return
       case 'TAKEOVER':
         job.phase = 'takeover'
-        this.note(job, 'coordinator took over')
+        this.note(job, 'log.tookOver')
         return
       case 'DONE':
-        if (job.phase === 'takeover') this.close(job, 'closed', 'coordinator finished the takeover')
+        if (job.phase === 'takeover') this.close(job, 'closed', 'log.takeoverDone')
         return
       case 'BLOCKED':
-        this.note(job, `blocked: ${detail}`)
-        void this.orca.host.call('notifications.show', { title: 'Muyu Supervisor: blocked', body: `${job.title}: ${detail}` }).catch(() => {})
+        this.note(job, 'log.blocked', { detail })
+        void this.orca.host
+          .call('notifications.show', { title: this.text('notif.blocked'), body: this.text('notif.blockedBody', { title: job.title, detail }) })
+          .catch(() => {})
         return
       default:
-        this.note(job, 'reply had no verdict keyword (OK, PASS, FIX, TAKEOVER, DONE, BLOCKED); still waiting')
+        this.note(job, 'log.noKeyword')
         if (current) job.pending = { messageId: '', seq, kind: 'progress', sentAt: Date.now() }
     }
   }
 
-  private close(job: Job, phase: 'passed' | 'closed', why: string): void {
+  private close(job: Job, phase: 'passed' | 'closed', why: 'log.forgotten' | 'log.accepted' | 'log.takeoverDone'): void {
     job.phase = phase
     job.pending = null
     this.note(job, why)
