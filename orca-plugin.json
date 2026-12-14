@@ -1,0 +1,73 @@
+{
+  "manifestVersion": 2,
+  "id": "muyu-supervisor",
+  "name": "Muyu Supervisor",
+  "version": "0.2.0",
+  "description": "Supervises Muyu orchestration workers: checks their Git changes while they work, asks the coordinator to review, counts correction rounds and calls a takeover after the limit.",
+  "engines": {
+    "orca": ">=1.4.248"
+  },
+  "execution": "trusted-worker",
+  "pluginApi": 1,
+  "main": "src/worker.ts",
+  "contributes": {
+    "panels": [
+      {
+        "id": "supervisor",
+        "title": "Supervisor",
+        "icon": "activity",
+        "entry": "src/panel.tsx",
+        "ui": "components"
+      }
+    ],
+    "commands": [
+      { "id": "status", "title": "Muyu Supervisor: Show status" },
+      { "id": "toggle", "title": "Muyu Supervisor: Pause or resume" }
+    ],
+    "statusBarItems": [
+      { "id": "supervisor", "icon": "activity", "text": "Supervisor", "command": "status" }
+    ],
+    "events": [{ "on": "agent.status.changed" }],
+    "settings": [
+      {
+        "key": "enabled",
+        "title": "Supervise orchestration workers",
+        "description": "Off pauses discovery and reviews; verdict replies are still read.",
+        "type": "boolean",
+        "default": true
+      },
+      {
+        "key": "reviewIntervalSeconds",
+        "title": "Minimum seconds between progress reviews",
+        "description": "Per feature. A failing check (scope, HEAD, conflicts) is reported at once.",
+        "type": "integer",
+        "default": 60,
+        "minimum": 15,
+        "maximum": 3600
+      },
+      {
+        "key": "maxRounds",
+        "title": "Correction rounds before takeover",
+        "type": "integer",
+        "default": 3,
+        "minimum": 1,
+        "maximum": 10
+      },
+      {
+        "key": "agents",
+        "title": "Only supervise these agents",
+        "description": "Comma-separated Muyu agent ids, such as dsh, codex. Empty supervises every worker. A task can opt out with a line `Supervise: off`.",
+        "type": "string",
+        "default": "",
+        "placeholder": "dsh"
+      }
+    ]
+  },
+  "capabilities": [
+    { "kind": "agent:read" },
+    { "kind": "workspace:read" },
+    { "kind": "storage:own" },
+    { "kind": "settings:own" },
+    { "kind": "notifications:show" }
+  ]
+}
