@@ -14,8 +14,13 @@ coordinator protocol is rewritten for Muyu, which has no `agent send/read` CLI.
 ## Install
 
 ```sh
-muyu plugin install CodeFarmerier/Orca-Supervisor
+muyu plugin install CodeFarmerier/Orca-Supervisor@main
 ```
+
+Install with `@main` so Muyu follows the branch: after a push to `main`,
+`muyu plugin update codefarmerier.muyu-supervisor` installs the new commit. Without a branch or tag
+Muyu pins the install to one commit and `update` reports it as pinned; to switch an existing install,
+uninstall it and install again with `@main` (reinstalling the same content keeps the pin).
 
 Muyu prints the permissions it would grant (agent status, workspaces, plugin storage and settings,
 notifications) and the command to re-run with `--approve <fingerprint>`.
@@ -134,7 +139,8 @@ npm install                 # type declarations and tsx
 npm run sync-manifest       # after changing settings-meta.ts or setting texts in i18n.ts
 npm run typecheck
 muyu plugin validate .
-muyu plugin dev load .      # first load needs --approve <fingerprint>
+muyu plugin dev load .      # first load needs --approve <fingerprint>; unload the installed
+                            # plugin first, or workers are supervised twice
 muyu plugin dev request . supervisor.state   # what the supervisor is tracking
 muyu plugin logs local.muyu-supervisor
 ```
