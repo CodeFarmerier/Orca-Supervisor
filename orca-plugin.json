@@ -4,7 +4,7 @@
   "name": "Muyu Supervisor",
   "version": "0.3.0",
   "repository": "https://github.com/CodeFarmerier/Orca-Supervisor",
-  "description": "Supervises Muyu orchestration workers: reviews their changes while they work, runs the task's checks, raises stall alerts, counts correction rounds, escalates to a stronger worker and calls a takeover at the limit.",
+  "description": "监督 Muyu 编排 Worker：执行中审查改动、运行任务的检查命令、发出停滞提醒、统计纠偏轮次、升级到更强的 Worker，并在达到上限时由主控接管。 Supervises Muyu orchestration workers: reviews their changes while they work, runs the task's checks, raises stall alerts, counts correction rounds, escalates to a stronger worker and calls a takeover at the limit.",
   "engines": {
     "orca": ">=1.4.248"
   },
@@ -15,7 +15,7 @@
     "panels": [
       {
         "id": "supervisor",
-        "title": "Supervisor",
+        "title": "功能监督 · Supervisor",
         "icon": "activity",
         "entry": "src/panel.tsx",
         "ui": "components"
@@ -24,11 +24,11 @@
     "commands": [
       {
         "id": "status",
-        "title": "Muyu Supervisor: Show status"
+        "title": "Muyu Supervisor：显示状态 · Muyu Supervisor: Show status"
       },
       {
         "id": "toggle",
-        "title": "Muyu Supervisor: Pause or resume"
+        "title": "Muyu Supervisor：暂停或恢复 · Muyu Supervisor: Pause or resume"
       }
     ],
     "statusBarItems": [
@@ -47,15 +47,15 @@
     "settings": [
       {
         "key": "enabled",
-        "title": "Supervise orchestration workers",
-        "description": "Off pauses discovery and reviews; verdict replies are still read.",
+        "title": "监督编排 Worker · Supervise orchestration workers",
+        "description": "关闭后不再接手新 Worker、不发审查；仍会读取主控的结论回复。 Off pauses discovery and reviews; verdict replies are still read.",
         "type": "boolean",
         "default": true
       },
       {
         "key": "reviewIntervalSeconds",
-        "title": "Minimum seconds between progress reviews",
-        "description": "Per feature. A failing check (scope, HEAD, conflicts) is reported at once.",
+        "title": "进度审查最短间隔（秒） · Minimum seconds between progress reviews",
+        "description": "按功能计。检查失败（范围、HEAD、冲突）时立即发送。 Per feature. A failing check (scope, HEAD, conflicts) is reported at once.",
         "type": "integer",
         "default": 60,
         "minimum": 15,
@@ -63,7 +63,8 @@
       },
       {
         "key": "maxRounds",
-        "title": "Correction rounds before takeover",
+        "title": "接管前的纠偏轮次 · Correction rounds before takeover",
+        "description": "纠偏（FIX 或 ESCALATE）达到这么多轮后，由主控接管该功能。 After this many FIX or ESCALATE rounds the coordinator takes the feature over.",
         "type": "integer",
         "default": 3,
         "minimum": 1,
@@ -71,16 +72,16 @@
       },
       {
         "key": "agents",
-        "title": "Only supervise these agents",
-        "description": "Comma-separated Muyu agent ids, such as dsh, codex. Empty supervises every worker. A task can opt out with a line `Supervise: off`.",
+        "title": "只监督这些 Agent · Only supervise these agents",
+        "description": "逗号分隔的 Muyu Agent ID，如 dsh, codex。留空则监督所有 Worker。任务说明里加一行 `Supervise: off` 可单独退出。 Comma-separated Muyu agent ids, such as dsh, codex. Empty supervises every worker. A task can opt out with a line `Supervise: off`.",
         "type": "string",
         "default": "",
         "placeholder": "dsh"
       },
       {
         "key": "stallMinutes",
-        "title": "Stall alert after (minutes)",
-        "description": "Alert the coordinator when a live worker has changed no files for this long. Loops, a worker waiting on a human and a worker that vanished are reported at once.",
+        "title": "无进展提醒（分钟） · Stall alert after (minutes)",
+        "description": "Worker 在线却这么久没有改动任何文件时提醒主控。反复撤销重做、等待人工处理、未回报就退出会立即提醒。 Alert the coordinator when a live worker has changed no files for this long. Loops, a worker waiting on a human and a worker that vanished are reported at once.",
         "type": "integer",
         "default": 10,
         "minimum": 1,
@@ -88,24 +89,24 @@
       },
       {
         "key": "escalateAgent",
-        "title": "Stronger worker for escalation",
-        "description": "Muyu agent id the coordinator is told to hand a failing task to before taking it over, such as codex or claude. Empty turns escalation off.",
+        "title": "升级用的更强 Worker · Stronger worker for escalation",
+        "description": "主控接管之前，把屡次失败的任务交给这个 Muyu Agent（如 codex、claude）。留空则不升级。 Muyu agent id the coordinator is told to hand a failing task to before taking it over, such as codex or claude. Empty turns escalation off.",
         "type": "string",
         "default": "codex",
         "placeholder": "codex"
       },
       {
         "key": "escalateModel",
-        "title": "Model for the stronger worker",
-        "description": "Optional model id passed with --model. Empty uses the agent's default.",
+        "title": "更强 Worker 的模型 · Model for the stronger worker",
+        "description": "可选，通过 --model 传入的模型 ID。留空则用该 Agent 的默认模型。 Optional model id passed with --model. Empty uses the agent's default.",
         "type": "string",
         "default": "gpt-6.2-astra",
         "placeholder": "gpt-6.2-astra"
       },
       {
         "key": "escalateEffort",
-        "title": "Effort for the stronger worker",
-        "description": "Reasoning effort passed with --effort (needs a model above).",
+        "title": "更强 Worker 的推理强度 · Effort for the stronger worker",
+        "description": "通过 --effort 传入的推理强度（需要先填写上面的模型）。 Reasoning effort passed with --effort (needs a model above).",
         "type": "string",
         "default": "high",
         "enum": [
@@ -117,18 +118,18 @@
           "max"
         ],
         "enumLabels": [
-          "Agent default",
-          "low",
-          "medium",
-          "high",
-          "xhigh",
-          "max"
+          "Agent 默认 · Agent default",
+          "低 low · low",
+          "中 medium · medium",
+          "高 high · high",
+          "很高 xhigh · xhigh",
+          "最高 max · max"
         ]
       },
       {
         "key": "escalateAfterRounds",
-        "title": "Offer escalation after (rounds)",
-        "description": "Correction rounds a worker must have used before escalation is offered. 0 turns it off.",
+        "title": "多少轮后提供升级 · Offer escalation after (rounds)",
+        "description": "Worker 用掉这么多轮纠偏后，交付审查才提供升级选项。0 表示关闭。 Correction rounds a worker must have used before escalation is offered. 0 turns it off.",
         "type": "integer",
         "default": 2,
         "minimum": 0,
@@ -136,8 +137,8 @@
       },
       {
         "key": "crossReview",
-        "title": "Second reviewer",
-        "description": "Ask for an independent reviewer from another model family before PASS: only for tasks with a line `Review: cross`, for every task, or never.",
+        "title": "第二审查 · Second reviewer",
+        "description": "验收通过前请另一家模型独立审查：只对带 `Review: cross` 的任务、所有任务，或从不。 Ask for an independent reviewer from another model family before PASS: only for tasks with a line `Review: cross`, for every task, or never.",
         "type": "string",
         "default": "marked",
         "enum": [
@@ -146,30 +147,31 @@
           "off"
         ],
         "enumLabels": [
-          "Tasks marked Review: cross",
-          "Every task",
-          "Off"
+          "带 Review: cross 的任务 · Tasks marked Review: cross",
+          "所有任务 · Every task",
+          "关闭 · Off"
         ]
       },
       {
         "key": "crossReviewAgent",
-        "title": "Second reviewer agent",
+        "title": "第二审查 Agent · Second reviewer agent",
+        "description": "第二审查者的 Muyu Agent ID，最好与 Worker 不是同一家模型。 Muyu agent id of the second reviewer, ideally from another model family than the workers.",
         "type": "string",
         "default": "codex",
         "placeholder": "codex"
       },
       {
         "key": "crossReviewModel",
-        "title": "Second reviewer model",
-        "description": "Optional model id passed with --model. Empty uses the agent's default.",
+        "title": "第二审查模型 · Second reviewer model",
+        "description": "可选，通过 --model 传入的模型 ID。留空则用该 Agent 的默认模型。 Optional model id passed with --model. Empty uses the agent's default.",
         "type": "string",
         "default": "gpt-6.2-astra",
         "placeholder": "gpt-6.2-astra"
       },
       {
         "key": "crossReviewEffort",
-        "title": "Second reviewer effort",
-        "description": "Reasoning effort passed with --effort (needs a model above).",
+        "title": "第二审查推理强度 · Second reviewer effort",
+        "description": "通过 --effort 传入的推理强度（需要先填写上面的模型）。 Reasoning effort passed with --effort (needs a model above).",
         "type": "string",
         "default": "high",
         "enum": [
@@ -181,18 +183,18 @@
           "max"
         ],
         "enumLabels": [
-          "Agent default",
-          "low",
-          "medium",
-          "high",
-          "xhigh",
-          "max"
+          "Agent 默认 · Agent default",
+          "低 low · low",
+          "中 medium · medium",
+          "高 high · high",
+          "很高 xhigh · xhigh",
+          "最高 max · max"
         ]
       },
       {
         "key": "checkTimeoutMinutes",
-        "title": "Check command timeout (minutes)",
-        "description": "Each `Check:` command from the task spec is stopped after this long.",
+        "title": "检查命令超时（分钟） · Check command timeout (minutes)",
+        "description": "任务说明里的每条 `Check:` 命令运行超过这么久就会被停止。 Each `Check:` command from the task spec is stopped after this long.",
         "type": "integer",
         "default": 10,
         "minimum": 1,
@@ -200,8 +202,8 @@
       },
       {
         "key": "notifications",
-        "title": "Desktop notifications",
-        "description": "Notify you when a worker waits on a human, a task is BLOCKED, a review goes unanswered or a takeover starts.",
+        "title": "桌面通知 · Desktop notifications",
+        "description": "在 Worker 等待人工处理、任务受阻、审查长时间无人回复或开始接管时通知你。 Notify you when a worker waits on a human, a task is BLOCKED, a review goes unanswered or a takeover starts.",
         "type": "boolean",
         "default": true
       }

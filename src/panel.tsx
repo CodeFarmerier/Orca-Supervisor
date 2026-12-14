@@ -9,6 +9,8 @@ import {
   Collapsible,
   EmptyState,
   env,
+  Field,
+  Input,
   Heading,
   KeyValue,
   List,
@@ -17,18 +19,26 @@ import {
   read,
   RelativeTime,
   Row,
+  Select,
   set,
   settings,
   Stack,
   Switch,
   Text,
+  update,
   type PanelContext,
   type Tone
 } from 'orca'
 import { langOf, t, type Args } from './i18n'
 import type { CheckView, JobView, LessonView, StatsView, SupervisorView } from './protocol'
+import { optionKey, SETTINGS } from './settings-meta'
 
 const state = atom<SupervisorView | null>(null)
+/** Current setting values (defaults included), edits not yet saved, and per-field errors. */
+const values = atom<Record<string, unknown> | null>(null)
+const drafts = atom<Record<string, string>>({})
+const fieldErrors = atom<Record<string, string>>({})
+const saved = atom(false)
 const error = atom<string | null>(null)
 const tr = (key: string, args?: Args) => t(langOf(env.locale), key, args)
 
@@ -41,9 +51,50 @@ async function load(): Promise<void> {
   }
 }
 
+async function loadSettings(): Promise<void> {
+  try {
+    set(values, (await settings.get()) as Record<string, unknown>)
+  } catch {
+    // No settings access: the form stays hidden.
+  }
+}
+
+/** Save edited text fields; integers are checked against the setting's range first. */
+async function saveDrafts(): Promise<void> {
+  const errors: Record<string, string> = {}
+  for (const [key, raw] of Object.entries(read(drafts))) {
+    const meta = SETTINGS.find((s) => s.key === key)
+    if (!meta) continue
+    let value: string | number = raw.trim()
+    if (meta.type === 'integer') {
+      const n = Number(value)
+      if (!/^\d+$/.test(String(value)) || n < (meta.minimum ?? 0) || n > (meta.maximum ?? Number.MAX_SAFE_INTEGER)) {
+        errors[key] = tr('settings.range', { min: meta.minimum ?? 0, max: meta.maximum ?? '∞' })
+        continue
+      }
+      value = n
+    }
+    try {
+      await settings.set(key, value)
+    } catch (e) {
+      errors[key] = (e as Error).message
+    }
+  }
+  set(fieldErrors, errors)
+  update(drafts, (d) => Object.fromEntries(Object.entries(d).filter(([key]) => errors[key])))
+  set(saved, !Object.keys(errors).length)
+  await loadSettings()
+}
+
 export function setup(ctx: PanelContext): void {
   ctx.subscriptions.push(plugin.on('supervisor.changed', () => void load()))
-  ctx.subscriptions.push(settings.onDidChange(() => void load()))
+  ctx.subscriptions.push(
+    settings.onDidChange(() => {
+      void load()
+      void loadSettings()
+    })
+  )
+  void loadSettings()
   // The worker cannot read Muyu's language; tell it so the status bar and commands follow along.
   void plugin.request('supervisor.locale', { locale: env.locale }).catch(() => {})
   void load()
@@ -231,6 +282,73 @@ function Metrics({ stats }: { stats: StatsView[] }) {
   )
 }
 
+/** Muyu's Select refuses an empty option value; the UI uses a placeholder for "agent default". */
+const DEFAULT_OPTION = '(default)'
+const toOption = (v: string) => (v === '' ? DEFAULT_OPTION : v)
+const fromOption = (v: string) => (v === DEFAULT_OPTION ? '' : v)
+
+function SettingsForm() {
+  const current = read(values)
+  if (!current) return null
+  const edits = read(drafts)
+  const errors = read(fieldErrors)
+  const dirty = Object.keys(edits).length > 0
+  return (
+    <Collapsible title={tr('panel.settings')}>
+      <Stack gap="md">
+        <Text size="xs" muted>{tr('panel.settings.hint')}</Text>
+        {SETTINGS.filter((s) => s.key !== 'enabled').map((s) => {
+          const title = tr(`set.${s.key}.title`)
+          const desc = tr(`set.${s.key}.desc`)
+          if (s.type === 'boolean') {
+            return (
+              <Stack gap="xs">
+                <Switch label={title} checked={(current[s.key] ?? s.default) !== false} onChange={(on) => void settings.set(s.key, on)} />
+                <Text size="xs" muted>{desc}</Text>
+              </Stack>
+            )
+          }
+          if (s.enum) {
+            return (
+              <Field label={title} description={desc}>
+                <Select
+                  label={title}
+                  labelHidden
+                  value={toOption(String(current[s.key] ?? s.default))}
+                  options={s.enum.map((v) => ({ value: toOption(v), label: tr(optionKey(s.key, v)) }))}
+                  onChange={(v) => void settings.set(s.key, fromOption(v))}
+                />
+              </Field>
+            )
+          }
+          return (
+            <Field label={title} description={desc} error={errors[s.key]}>
+              <Input
+                label={title}
+                labelHidden
+                value={edits[s.key] ?? String(current[s.key] ?? s.default)}
+                placeholder={s.placeholder}
+                invalid={!!errors[s.key]}
+                onChange={(v) => {
+                  set(saved, false)
+                  update(drafts, (d) => ({ ...d, [s.key]: v }))
+                }}
+                onSubmit={() => void saveDrafts()}
+              />
+            </Field>
+          )
+        })}
+        <Row gap="sm" align="center">
+          <Button size="sm" icon="check" disabled={!dirty} onPress={() => saveDrafts()}>
+            {tr('btn.save')}
+          </Button>
+          {read(saved) && !dirty ? <Text size="xs" tone="success">{tr('settings.saved')}</Text> : null}
+        </Row>
+      </Stack>
+    </Collapsible>
+  )
+}
+
 export default function Panel() {
   const view = read(state)
   const failure = read(error)
@@ -291,6 +409,7 @@ export default function Panel() {
       ) : null}
       <Lessons lessons={view.lessons} />
       <Metrics stats={view.stats} />
+      <SettingsForm />
       {view.handle ? (
         <Text size="xs" muted>
           {tr('panel.mailbox', { handle: view.handle })}

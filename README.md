@@ -110,9 +110,15 @@ The panel, status bar, palette command replies and notifications follow Muyu's i
 (Simplified Chinese or English). Panels can read Muyu's locale; the background worker cannot, so the
 panel passes it on each time it opens and the worker remembers it (before that, the system language
 is used). Checks and history are stored as message keys, so earlier entries switch language too.
+
+Muyu shows a plugin's Settings page, description, panel title and command titles exactly as written in
+`orca-plugin.json`; it has no way to localize them. They are therefore bilingual (Chinese · English),
+and the panel has its own **Settings** section with the same options in Muyu's language. Both come
+from one source: `src/settings-meta.ts` (the settings) and `src/i18n.ts` (the texts);
+`npm run sync-manifest` writes the bilingual manifest text from them.
+
 Review mail to the coordinator stays in English; the coordinator may answer with English keywords or
-Chinese ones (see the verdict table). The
-panel tab title and the Settings page come from the manifest and stay in English.
+Chinese ones (see the verdict table).
 
 ## The mailbox terminal
 
@@ -124,7 +130,8 @@ features are under review.
 ## Develop
 
 ```sh
-npm install                 # type declarations only
+npm install                 # type declarations and tsx
+npm run sync-manifest       # after changing settings-meta.ts or setting texts in i18n.ts
 npm run typecheck
 muyu plugin validate .
 muyu plugin dev load .      # first load needs --approve <fingerprint>
