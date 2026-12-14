@@ -7,8 +7,18 @@ after three failed rounds, tells the coordinator to take the feature over.
 It builds on Muyu's own orchestration (`muyu orchestration worker-start`, mail, `worker_done`). It does
 not call any model itself: all reviewing is done by the coordinator chat, all coding by workers.
 
-Ported in part from [Orca-Supervisor](https://github.com/CodeFarmerier/Orca-Supervisor) (Git evidence
-checks); the coordinator protocol is rewritten for Muyu, which has no `agent send/read` CLI.
+This is the Muyu version of Orca-Supervisor. The Git evidence checks come from the Orca version, which
+is kept on the [`orca` branch](https://github.com/CodeFarmerier/Orca-Supervisor/tree/orca); the
+coordinator protocol is rewritten for Muyu, which has no `agent send/read` CLI.
+
+## Install
+
+```sh
+muyu plugin install CodeFarmerier/Orca-Supervisor
+```
+
+Muyu prints the permissions it would grant (agent status, workspaces, plugin storage and settings,
+notifications) and the command to re-run with `--approve <fingerprint>`.
 
 ## How it works
 

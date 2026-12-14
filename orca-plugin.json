@@ -3,6 +3,7 @@
   "id": "muyu-supervisor",
   "name": "Muyu Supervisor",
   "version": "0.2.0",
+  "repository": "https://github.com/CodeFarmerier/Orca-Supervisor",
   "description": "Supervises Muyu orchestration workers: checks their Git changes while they work, asks the coordinator to review, counts correction rounds and calls a takeover after the limit.",
   "engines": {
     "orca": ">=1.4.248"
