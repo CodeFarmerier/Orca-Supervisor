@@ -166,7 +166,7 @@ export class Supervisor {
         maxRounds: config.maxRounds,
         agents: config.agents.join(', ')
       },
-      jobs: [...this.state.jobs].reverse().map(view)
+      jobs: JSON.parse(JSON.stringify([...this.state.jobs].reverse().map(view)))
     }
   }
 
@@ -255,13 +255,15 @@ export class Supervisor {
       const drop = new Set(finished.slice(0, finished.length - 50).map((j) => j.id))
       this.state.jobs = this.state.jobs.filter((j) => !drop.has(j.id))
     }
-    await this.orca.storage.set('state', this.state as any)
+    // JSON round trip drops undefined fields that Muyu would reject as non-JSON.
+    await this.orca.storage.set('state', JSON.parse(JSON.stringify(this.state)))
     this.changed()
   }
 
   private note(job: Job, key: string, args?: Args): void {
     const text = t('en', key, args)
-    job.log.push({ at: Date.now(), text, key, args })
+    // Muyu storage and panel replies accept JSON only: never store an undefined field.
+    job.log.push(args ? { at: Date.now(), text, key, args } : { at: Date.now(), text, key })
     if (job.log.length > 100) job.log.shift()
     this.orca.log(`[${job.id}] ${text}`)
   }
