@@ -402,6 +402,12 @@ export class Supervisor {
       pending: null,
       log: []
     }
+    // Files already modified before the worker started: keep copies, so the first review shows only
+    // what the worker changed in them rather than everything since HEAD.
+    if (baseline.files.length) {
+      job.reported = baseline.files
+      await saveCopies(root, copiesOf(job), baseline.files.map(([f]) => f)).catch((e) => this.orca.log(`copies: ${e.message}`))
+    }
     this.state.jobs.push(job)
     this.note(job, 'log.supervising', { title, root, scope: scope.join(', ') })
     this.watch(job)
@@ -516,10 +522,16 @@ export class Supervisor {
     if (ev) {
       const list = (files: string[]) => `${files.slice(0, 20).join(', ')}${files.length > 20 ? ' …' : ''}`
       lines.push('', `Changed since supervision began (${ev.files.length}): ${list(ev.files)}`)
+      const first = job.seq - 1 === 0
       const delta = job.reported && changedBetween(job.reported, ev.hashes)
-      if (delta) lines.push(`Changed since review #${job.seq - 1} (${delta.length}): ${delta.length ? list(delta) : 'nothing'}`)
+      if (delta && !first) lines.push(`Changed since review #${job.seq - 1} (${delta.length}): ${delta.length ? list(delta) : 'nothing'}`)
       lines.push('Checks:', ...ev.checks.map((c) => `  ${icon[c.status]} ${c.name}: ${c.detail}`))
-      if (ev.diff) lines.push('', delta ? 'Diff since the previous review (may be truncated):' : 'Diff against HEAD (may be truncated):', ev.diff)
+      const heading = !delta
+        ? 'Diff against HEAD (may be truncated):'
+        : first
+          ? 'Diff since supervision began; earlier uncommitted changes are excluded (may be truncated):'
+          : 'Diff since the previous review (may be truncated):'
+      if (ev.diff) lines.push('', heading, ev.diff)
       if (delta) lines.push(`Full diff: git -C ${job.root} diff HEAD`)
     }
     lines.push('')
