@@ -257,7 +257,8 @@ export default function Panel() {
             stall: s.stallMinutes,
             agent: s.escalateAgent && s.escalateAfterRounds ? s.escalateAgent : tr('escalate.off'),
             after: s.escalateAfterRounds,
-            cross: tr('cross.' + s.crossReview)
+            cross: tr('cross.' + s.crossReview),
+            reviewer: s.crossReviewAgent || '–'
           })}
         </Text>
       </Stack>

@@ -101,7 +101,7 @@ plugin links it to the same feature and keeps counting.
 - **Desktop notifications**: a worker waiting on a human, BLOCKED, a review unanswered for a long time, a
   takeover.
 - **Settings → Muyu Supervisor**: on/off, review interval, correction rounds, agents to supervise, stall
-  minutes, escalation agent/model/after-rounds, second reviewer (marked / always / off) and its agent,
+  minutes, escalation agent/model/effort/after-rounds, second reviewer (marked / always / off) with its agent/model/effort (both default to codex · gpt-6.2-astra · high),
   check timeout, notifications.
 
 ## Language

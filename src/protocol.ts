@@ -48,6 +48,7 @@ export type SupervisorView = {
     agents: string
     stallMinutes: number
     escalateAgent: string
+    crossReviewAgent: string
     escalateAfterRounds: number
     crossReview: 'off' | 'marked' | 'always'
   }

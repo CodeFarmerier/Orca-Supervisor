@@ -99,7 +99,31 @@
         "title": "Model for the stronger worker",
         "description": "Optional model id passed with --model. Empty uses the agent's default.",
         "type": "string",
-        "default": ""
+        "default": "gpt-6.2-astra",
+        "placeholder": "gpt-6.2-astra"
+      },
+      {
+        "key": "escalateEffort",
+        "title": "Effort for the stronger worker",
+        "description": "Reasoning effort passed with --effort (needs a model above).",
+        "type": "string",
+        "default": "high",
+        "enum": [
+          "",
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max"
+        ],
+        "enumLabels": [
+          "Agent default",
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max"
+        ]
       },
       {
         "key": "escalateAfterRounds",
@@ -133,6 +157,37 @@
         "type": "string",
         "default": "codex",
         "placeholder": "codex"
+      },
+      {
+        "key": "crossReviewModel",
+        "title": "Second reviewer model",
+        "description": "Optional model id passed with --model. Empty uses the agent's default.",
+        "type": "string",
+        "default": "gpt-6.2-astra",
+        "placeholder": "gpt-6.2-astra"
+      },
+      {
+        "key": "crossReviewEffort",
+        "title": "Second reviewer effort",
+        "description": "Reasoning effort passed with --effort (needs a model above).",
+        "type": "string",
+        "default": "high",
+        "enum": [
+          "",
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max"
+        ],
+        "enumLabels": [
+          "Agent default",
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max"
+        ]
       },
       {
         "key": "checkTimeoutMinutes",

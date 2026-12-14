@@ -26,10 +26,13 @@ export const config = {
   agents: [] as string[],
   stallMs: 10 * 60_000,
   escalateAgent: 'codex',
-  escalateModel: '',
+  escalateModel: 'gpt-6.2-astra',
+  escalateEffort: 'high',
   escalateAfterRounds: 2,
   crossReview: 'marked' as 'off' | 'marked' | 'always',
   crossReviewAgent: 'codex',
+  crossReviewModel: 'gpt-6.2-astra',
+  crossReviewEffort: 'high',
   notifications: true,
   checkTimeoutMs: 10 * 60_000,
   tickMs: 20_000,
@@ -119,6 +122,10 @@ const rootOf = (workspace: string) => workspace.slice(workspace.indexOf('::') + 
 const repoOf = (workspace: string) => (workspace.includes('::') ? workspace.slice(0, workspace.indexOf('::')) : workspace)
 const scratch = (...parts: string[]) => join(tmpdir(), 'muyu-supervisor', ...parts)
 const copiesOf = (job: Job) => scratch(job.id)
+/** ` --model m --effort e` for worker-start; Muyu accepts --effort only together with --model. */
+const modelFlags = (model: string, effort: string) => (model ? ` --model ${model}` + (effort ? ` --effort ${effort}` : '') : '')
+/** `codex · gpt-6.2-astra · high` for the panel. */
+const workerLabel = (agent: string, model: string, effort: string) => [agent, model, model && effort].filter(Boolean).join(' · ')
 const icon: Record<Check['status'], string> = { pass: '✓', fail: '✗', warn: '!', info: 'i' }
 
 export class Supervisor {
@@ -204,6 +211,9 @@ export class Supervisor {
     if (num('stallMinutes') >= 1) config.stallMs = num('stallMinutes') * 60_000
     if (typeof s.escalateAgent === 'string') config.escalateAgent = s.escalateAgent.trim()
     if (typeof s.escalateModel === 'string') config.escalateModel = s.escalateModel.trim()
+    if (typeof s.escalateEffort === 'string') config.escalateEffort = s.escalateEffort.trim()
+    if (typeof s.crossReviewModel === 'string') config.crossReviewModel = s.crossReviewModel.trim()
+    if (typeof s.crossReviewEffort === 'string') config.crossReviewEffort = s.crossReviewEffort.trim()
     if (num('escalateAfterRounds') >= 0) config.escalateAfterRounds = Math.floor(num('escalateAfterRounds'))
     if (s.crossReview === 'off' || s.crossReview === 'marked' || s.crossReview === 'always') config.crossReview = s.crossReview
     if (typeof s.crossReviewAgent === 'string') config.crossReviewAgent = s.crossReviewAgent.trim()
@@ -255,7 +265,8 @@ export class Supervisor {
           maxRounds: config.maxRounds,
           agents: config.agents.join(', '),
           stallMinutes: Math.round(config.stallMs / 60_000),
-          escalateAgent: config.escalateAgent,
+          escalateAgent: config.escalateAgent && workerLabel(config.escalateAgent, config.escalateModel, config.escalateEffort),
+          crossReviewAgent: config.crossReviewAgent && workerLabel(config.crossReviewAgent, config.crossReviewModel, config.crossReviewEffort),
           escalateAfterRounds: config.escalateAfterRounds,
           crossReview: config.crossReview
         },
@@ -951,7 +962,7 @@ export class Supervisor {
       ])
       lines.push(
         `Second review requested (${job.crossReview ? 'the task has Review: cross' : 'settings: always'}). Before PASS, start an independent reviewer from another model family and wait for its worker_done:`,
-        `  muyu orchestration worker-start --agent ${config.crossReviewAgent} --worktree path:${job.root} --task-title "Second review: ${job.title.replace(/"/g, "'")}" --spec-file ${path}`
+        `  muyu orchestration worker-start --agent ${config.crossReviewAgent}${modelFlags(config.crossReviewModel, config.crossReviewEffort)} --worktree path:${job.root} --task-title "Second review: ${job.title.replace(/"/g, "'")}" --spec-file ${path}`
       )
     }
     lines.push('- Accept → reply PASS')
@@ -967,7 +978,7 @@ export class Supervisor {
         `A previous ${agentLabel(job.agent)} worker already worked on this task in this worktree for ${job.rounds} correction round(s) without passing review. Its changes are still in the worktree: read them (git diff HEAD) and continue from there, or replace them if they are wrong.`,
         ...(this.feedback(job).length ? ['Review feedback so far:', ...this.feedback(job)] : [])
       ])
-      const model = config.escalateModel ? ` --model ${config.escalateModel}` : ''
+      const model = modelFlags(config.escalateModel, config.escalateEffort)
       lines.push(
         `- Needs work, and this worker has already failed ${job.rounds} round(s) → hand it to a stronger worker in the same worktree (recommended before a takeover):`,
         `  muyu orchestration worker-start --agent ${config.escalateAgent}${model} --worktree path:${job.root} --task-title "${job.title.replace(/"/g, "'")} (escalated)" --spec-file ${path}`,
