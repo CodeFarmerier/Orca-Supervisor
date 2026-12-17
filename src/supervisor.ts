@@ -109,6 +109,11 @@ type WorkerRow = {
 type Row = WorkerRow & { runId: string }
 
 const settled = new Set(['succeeded', 'failed', 'cancelled', 'canceled', 'stopped', 'abandoned', 'lost', 'exited'])
+/**
+ * Whether the coordinator still owes this feature a reply: an unanswered review, or a takeover
+ * that ends with DONE (after a TAKEOVER verdict nothing is pending, yet DONE is still to come).
+ */
+export const awaitsReply = (job: Pick<Job, 'pending' | 'phase'>) => !!job.pending || job.phase === 'takeover'
 const active = (job: Job) => job.phase === 'working' || job.phase === 'review' || job.phase === 'takeover'
 const rootOf = (workspace: string) => workspace.slice(workspace.indexOf('::') + 2)
 const repoOf = (workspace: string) => (workspace.includes('::') ? workspace.slice(0, workspace.indexOf('::')) : workspace)
@@ -976,7 +981,7 @@ export class Supervisor {
   // ---- verdicts ----
 
   private async readInbox(): Promise<void> {
-    if (!this.state.handle || !this.state.jobs.some((j) => j.pending)) return
+    if (!this.state.handle || !this.state.jobs.some(awaitsReply)) return
     let messages: { id: string; subject?: string; body?: string }[]
     try {
       ;({ messages } = await muyu<{ messages: any[] }>(['orchestration', 'check', '--terminal', this.state.handle]))
