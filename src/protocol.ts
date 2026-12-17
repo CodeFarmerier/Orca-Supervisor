@@ -55,8 +55,8 @@ export type SupervisorView = {
     problems: { key: string; detail: string }[]
   }
   jobs: JobView[]
-  /** The focused project: `lessons` are only its lessons. null: no project in focus, `lessons` are all of them. */
-  lessonsProject: string | null
+  /** The focused project: `lessons` and the finished `jobs` are only its own. null: no project in focus, all of them. */
+  project: string | null
   lessons: LessonView[]
   stats: StatsView[]
 }

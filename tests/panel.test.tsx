@@ -7,7 +7,7 @@ const view = {
   handle: null,
   settings: { earlyReviewMinutes: 3, maxRounds: 3, stallMinutes: 10, worker: 'codex · gpt-6.2-astra · high', supervisor: '', problems: [] },
   jobs: [],
-  lessonsProject: null,
+  project: null,
   lessons: [],
   stats: []
 }

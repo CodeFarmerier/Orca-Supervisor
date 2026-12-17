@@ -187,6 +187,7 @@ export class Supervisor {
   /** Muyu repo id and name of the focused workspace; null when none is focused or it is not a known project. */
   private focused: { repo: string; name: string } | null = null
   private focusSeq = 0
+  private inFocus = (repo: string) => !this.focused || repo === this.focused.repo
   /** Worktree identity key (`wt2:local:…`) or instance id → Muyu repo id. */
   private worktreeRepos = new Map<string, string>()
 
@@ -341,10 +342,11 @@ export class Supervisor {
           supervisor: config.supervisor ? labelOf(config.supervisor) : '',
           problems: config.settingProblems
         },
-        jobs: [...this.state.jobs].reverse().map(view),
-        lessonsProject: this.focused?.name ?? null,
+        // Running features from every project (they may need you); finished ones of the focused project.
+        jobs: [...this.state.jobs].reverse().filter((j) => active(j) || this.inFocus(j.repo)).map(view),
+        project: this.focused?.name ?? null,
         lessons: this.ledger.lessons
-          .filter((l) => !this.focused || l.repo === this.focused.repo)
+          .filter((l) => this.inFocus(l.repo))
           .sort((a, b) => b.count - a.count || b.lastAt - a.lastAt)
           .map((l) => ({ ...l, repoName: l.repoName || repoName(l.repo) })),
         stats: Object.entries(this.ledger.stats).map(([agent, s]) => ({ agent: agentLabel(agent), ...s }))

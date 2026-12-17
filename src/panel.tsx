@@ -436,7 +436,7 @@ export default function Panel() {
         <EmptyState icon="activity" title={tr('panel.empty.title')} description={tr('panel.empty.body')} />
       )}
       {done.length ? (
-        <Collapsible title={tr('panel.finished', { n: done.length })}>
+        <Collapsible title={view.project ? tr('panel.finishedOf', { n: done.length, project: view.project }) : tr('panel.finished', { n: done.length })}>
           <List>
             {done.map((job) => (
               <ListItem
@@ -448,7 +448,7 @@ export default function Panel() {
           </List>
         </Collapsible>
       ) : null}
-      <Lessons lessons={view.lessons} project={view.lessonsProject} />
+      <Lessons lessons={view.lessons} project={view.project} />
       <Metrics stats={view.stats} />
       <SettingsForm />
       {view.handle ? (

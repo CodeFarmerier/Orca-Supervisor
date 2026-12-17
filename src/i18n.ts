@@ -93,6 +93,7 @@ const en = {
   'btn.stop': 'Stop tracking',
   'btn.stop.tip': 'Stop tracking this feature; the worker keeps running',
   'panel.finished': 'Finished ({n})',
+  'panel.finishedOf': 'Finished · {project} ({n})',
   'panel.finishedItem': '{phase} · {rounds} round(s) · {agent} · {root}',
   'panel.mailbox': 'Mailbox terminal: {handle} (keep the "Muyu Supervisor" tab open)',
   // new checks
@@ -286,6 +287,7 @@ const zh: Partial<Record<Key, string>> = {
   'btn.stop': '结束跟踪',
   'btn.stop.tip': '不再跟踪该功能；Worker 会继续运行',
   'panel.finished': '已完成（{n}）',
+  'panel.finishedOf': '已完成 · {project}（{n}）',
   'panel.finishedItem': '{phase} · {rounds} 轮纠偏 · {agent} · {root}',
   'panel.mailbox': '回执终端：{handle}（请保持「Muyu Supervisor」标签页打开）',
   'check.gate': '检查命令',
