@@ -180,24 +180,47 @@ export class Supervisor {
     this.intervals.push(setInterval(() => this.enqueue(() => this.readInbox()), config.inboxPollMs))
     this.orca.events.on('agent.status.changed', (event: any) => this.onStatus(event))
     // The panel lists the lessons of the project in focus; the first event carries the current one.
-    this.orca.events.on('workspace.changed', (event: any) => this.onFocus(event?.context ?? null))
+    this.orca.events.on('workspace.changed', (event: any) => void this.onFocus(event?.context ?? null))
     this.enqueue(() => this.refresh())
   }
 
-  /** Muyu repo id and name of the focused workspace; null when none is focused. */
+  /** Muyu repo id and name of the focused workspace; null when none is focused or it is not a known project. */
   private focused: { repo: string; name: string } | null = null
+  private focusSeq = 0
+  /** Worktree identity key (`wt2:local:…`) or instance id → Muyu repo id. */
+  private worktreeRepos = new Map<string, string>()
 
-  onFocus(context: { workspaceId?: string; displayName?: string } | null): void {
-    const repo = context?.workspaceId ? repoOf(context.workspaceId) : ''
-    if (repo === (this.focused?.repo ?? '')) return
-    this.focused = repo ? { repo, name: context?.displayName || repo } : null
+  async onFocus(context: { workspaceId?: string; displayName?: string } | null): Promise<void> {
+    const seq = ++this.focusSeq
+    const id = context?.workspaceId ?? ''
+    const repo = id ? await this.repoOfFocus(id) : ''
+    if (seq !== this.focusSeq || repo === (this.focused?.repo ?? '')) return
+    const name = repo ? await this.nameOf(repo, context?.displayName || repo) : ''
+    if (seq !== this.focusSeq) return
+    this.focused = repo ? { repo, name } : null
     this.changed()
-    if (repo) {
-      void this.nameOf(repo, this.focused!.name).then((name) => {
-        if (this.focused?.repo !== repo || this.focused.name === name) return
-        this.focused.name = name
-        this.changed()
-      })
+  }
+
+  /** `workspace.changed` names a worktree as `identity:wt2:local:<instance>`, jobs as `<repo>::<path>`. */
+  private async repoOfFocus(id: string): Promise<string> {
+    if (id.includes('::')) return repoOf(id)
+    const key = id.replace(/^identity:/, '')
+    if (!this.worktreeRepos.has(key)) {
+      for (const w of await this.worktrees()) {
+        if (!w.repoId) continue
+        if (w.identity?.key) this.worktreeRepos.set(w.identity.key, w.repoId)
+        if (w.instanceId) this.worktreeRepos.set(w.instanceId, w.repoId)
+      }
+    }
+    return this.worktreeRepos.get(key) ?? ''
+  }
+
+  private async worktrees(): Promise<{ repoId?: string; instanceId?: string; identity?: { key?: string } }[]> {
+    try {
+      return (await muyu<{ worktrees: any[] }>(['worktree', 'list', '--limit', '1000'])).worktrees ?? []
+    } catch (error: any) {
+      this.orca.log(`worktree list: ${error.message}`)
+      return []
     }
   }
 
