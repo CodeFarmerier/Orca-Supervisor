@@ -23,12 +23,15 @@ export const config = {
   enabled: true,
   minReviewIntervalMs: 60_000,
   maxRounds: 3,
-  agents: [] as string[],
   stallMs: 10 * 60_000,
   /** Who the coordinator starts as a worker; written to `workerFlagsFile` for its dispatch command. */
   workerAgent: 'dsh',
   workerModel: '',
   workerEffort: '',
+  /** Empty: the chat that starts the workers supervises them. Otherwise it hands the requirement to this agent. */
+  supervisorAgent: '',
+  supervisorModel: '',
+  supervisorEffort: '',
   notifications: true,
   checkTimeoutMs: 10 * 60_000,
   tickMs: 20_000,
@@ -89,7 +92,8 @@ export type Job = {
   /** Pending review seq for which the "no answer" notification went out. */
   staleNotified?: number
 }
-type State = { handle: string | null; jobs: Job[] }
+/** `optOut`: terminals of workers started with `Supervise: off`; their follow-up dispatches stay unsupervised. */
+type State = { handle: string | null; jobs: Job[]; optOut?: string[] }
 
 type WorkerRow = {
   dispatchId: string
@@ -111,6 +115,8 @@ const scratch = (...parts: string[]) => join(tmpdir(), 'muyu-supervisor', ...par
 const copiesOf = (job: Job) => scratch(job.id)
 /** The coordinator's dispatch command reads its `--agent/--model/--effort` flags from this file. */
 export const workerFlagsFile = join(homedir(), '.muyu-supervisor', 'worker-flags')
+/** Who supervises: empty means the chat itself; otherwise the flags to start a supervising coordinator. */
+export const supervisorFlagsFile = join(homedir(), '.muyu-supervisor', 'supervisor-flags')
 /** Read with `$(cat …)` in a shell command: only plain id characters may get in. */
 const safeId = (value: string) => /^[A-Za-z0-9._:@/+-]*$/.test(value)
 /** `--agent a --model m --effort e`; Muyu accepts --effort only together with --model. */
@@ -130,7 +136,7 @@ export class Supervisor {
   private lastRefresh = 0
   /** Muyu's UI language as last reported by the panel (the worker cannot read it itself). */
   private lang: Lang = langOf(systemLocale())
-  /** Dispatches seen and deliberately not supervised (agent filter, `Supervise: off`, reviewers). */
+  /** Dispatches seen and deliberately not supervised (`Supervise: off`, or a follow-up of one). */
   private ignored = new Set<string>()
   private refreshTimer: ReturnType<typeof setTimeout> | undefined
   /** Muyu repo id → project name, for labelling lessons. */
@@ -150,7 +156,6 @@ export class Supervisor {
     try {
       this.orca.settings.onDidChange(() => {
         void this.loadSettings().then(() => {
-          this.ignored.clear()
           this.changed()
           if (config.enabled) this.enqueue(() => this.refresh())
         })
@@ -197,7 +202,6 @@ export class Supervisor {
     config.enabled = s.enabled !== false
     if (num('reviewIntervalSeconds') >= 15) config.minReviewIntervalMs = num('reviewIntervalSeconds') * 1000
     if (num('maxRounds') >= 1) config.maxRounds = Math.floor(num('maxRounds'))
-    config.agents = String(s.agents ?? '').split(/[,\s]+/).map((a) => a.trim()).filter(Boolean)
     if (num('stallMinutes') >= 1) config.stallMs = num('stallMinutes') * 60_000
     const id = (key: string, fallback: string) => {
       const value = typeof s[key] === 'string' ? (s[key] as string).trim() : fallback
@@ -208,16 +212,24 @@ export class Supervisor {
     config.workerAgent = id('workerAgent', 'dsh') || 'dsh'
     config.workerModel = id('workerModel', '')
     config.workerEffort = id('workerEffort', '')
+    config.supervisorAgent = id('supervisorAgent', '')
+    config.supervisorModel = id('supervisorModel', '')
+    config.supervisorEffort = id('supervisorEffort', '')
     config.notifications = s.notifications !== false
     if (num('checkTimeoutMinutes') >= 1) config.checkTimeoutMs = num('checkTimeoutMinutes') * 60_000
     await this.writeWorkerFlags()
   }
 
-  /** Publish the worker choice for the coordinator's `worker-start $(cat ~/.muyu-supervisor/worker-flags)`. */
+  /**
+   * Publish the choices for the coordinator's instructions: `worker-flags` for its
+   * `worker-start $(cat …)`, and `supervisor-flags`, empty when the chat itself supervises.
+   */
   private async writeWorkerFlags(): Promise<void> {
     try {
       await mkdir(dirname(workerFlagsFile), { recursive: true })
       await writeFile(workerFlagsFile, workerFlags(config.workerAgent, config.workerModel, config.workerEffort) + '\n')
+      const supervisor = config.supervisorAgent ? workerFlags(config.supervisorAgent, config.supervisorModel, config.supervisorEffort) + '\n' : ''
+      await writeFile(supervisorFlagsFile, supervisor)
     } catch (error: any) {
       this.orca.log(`worker flags not written: ${error?.message ?? error}`)
     }
@@ -263,9 +275,9 @@ export class Supervisor {
         settings: {
           reviewIntervalSeconds: Math.round(config.minReviewIntervalMs / 1000),
           maxRounds: config.maxRounds,
-          agents: config.agents.join(', '),
           stallMinutes: Math.round(config.stallMs / 60_000),
-          worker: workerLabel(config.workerAgent, config.workerModel, config.workerEffort)
+          worker: workerLabel(config.workerAgent, config.workerModel, config.workerEffort),
+          supervisor: config.supervisorAgent ? workerLabel(config.supervisorAgent, config.supervisorModel, config.supervisorEffort) : ''
         },
         jobs: [...this.state.jobs].reverse().map(view),
         lessons: [...this.ledger.lessons]
@@ -489,6 +501,11 @@ export class Supervisor {
       if (row.host && row.host !== 'local') continue
       if (this.ignored.has(row.dispatchId) || this.state.jobs.some((j) => j.dispatches.includes(row.dispatchId))) continue
       const running = !settled.has(row.state) && row.liveness !== 'exited'
+      // A follow-up's text is only the new message, without the original `Supervise: off`.
+      if (row.terminal && this.state.optOut?.includes(row.terminal)) {
+        this.ignored.add(row.dispatchId)
+        continue
+      }
       // A follow-up dispatch reuses the worker's terminal: it continues that job.
       const parent = this.state.jobs.find((j) => j.terminal && j.terminal === row.terminal && (j.phase === 'working' || j.phase === 'review'))
       if (parent) {
@@ -527,7 +544,7 @@ export class Supervisor {
     this.watch(job)
   }
 
-  /** A worker we have not seen: an opt-out, another agent than the ones supervised, or a new job. */
+  /** A worker we have not seen: an opt-out (`Supervise: off`, e.g. a supervising coordinator) or a new job. */
   private async classify(row: Row): Promise<boolean> {
     const root = rootOf(row.workspace!)
     if (!root.startsWith('/')) return false
@@ -535,12 +552,10 @@ export class Supervisor {
     const spec = parseSpec(text)
     if (!spec.supervise) {
       this.ignored.add(row.dispatchId)
-      return false
-    }
-    const agent = (row.agent ?? '').split('/')[0]
-    if (config.agents.length && !config.agents.includes(agent)) {
-      this.ignored.add(row.dispatchId)
-      return false
+      if (!row.terminal) return false
+      // Remember the terminal (bounded), so follow-ups sent to this worker are not supervised either.
+      this.state.optOut = [...(this.state.optOut ?? []).filter((t) => t !== row.terminal), row.terminal].slice(-200)
+      return true
     }
     await this.track(row, root, title, text)
     return true

@@ -19,9 +19,11 @@ export const SETTINGS: SettingMeta[] = [
   { key: 'workerAgent', type: 'string', default: 'dsh', placeholder: 'dsh' },
   { key: 'workerModel', type: 'string', default: '', placeholder: 'gpt-6.2-astra' },
   { key: 'workerEffort', type: 'string', default: '', enum: efforts },
+  { key: 'supervisorAgent', type: 'string', default: '', placeholder: 'codex' },
+  { key: 'supervisorModel', type: 'string', default: '', placeholder: 'gpt-6.2-astra' },
+  { key: 'supervisorEffort', type: 'string', default: '', enum: efforts },
   { key: 'reviewIntervalSeconds', type: 'integer', default: 60, minimum: 15, maximum: 3600 },
   { key: 'maxRounds', type: 'integer', default: 3, minimum: 1, maximum: 10 },
-  { key: 'agents', type: 'string', default: '', placeholder: 'dsh' },
   { key: 'stallMinutes', type: 'integer', default: 10, minimum: 1, maximum: 240 },
   { key: 'checkTimeoutMinutes', type: 'integer', default: 10, minimum: 1, maximum: 120 },
   { key: 'notifications', type: 'boolean', default: true }

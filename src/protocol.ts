@@ -43,10 +43,11 @@ export type SupervisorView = {
   settings: {
     reviewIntervalSeconds: number
     maxRounds: number
-    agents: string
     stallMinutes: number
     /** `dsh` or `codex · gpt-6.2-astra · high`: who the coordinator starts as a worker. */
     worker: string
+    /** Empty: the chat that starts the workers supervises them. */
+    supervisor: string
   }
   jobs: JobView[]
   lessons: LessonView[]

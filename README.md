@@ -46,7 +46,8 @@ The coordinator steers supervision with lines in the worker's task spec:
 |---|---|
 | `Scope: a.js, src/b` | Files and folders the worker may change. Enables the scope, ownership and overlap checks. |
 | `Check: <command>` | Run in the worktree when the worker finishes (repeatable). Pass/fail and the failing output go into the delivery review, so the coordinator does not rerun them. |
-| `Supervise: off` | Do not supervise this task. |
+| `Supervise: off` | Do not supervise this task, nor follow-ups sent to the same worker. |
+| `Role: coordinator` | Read by the instructions, not the plugin: this worker is a delegated coordinator. |
 
 ### Reviews and alerts
 
@@ -98,8 +99,8 @@ plugin links it to the same feature and keeps counting.
   runs. Pressing it shows a summary. Palette: *Show status*, *Pause or resume*.
 - **Desktop notifications**: a worker waiting on a human, BLOCKED, a review unanswered for a long time, a
   takeover.
-- **Settings → Muyu Supervisor**: on/off, worker agent/model/effort, review interval, correction
-  rounds, agents to supervise, stall minutes, check timeout, notifications.
+- **Settings → Muyu Supervisor**: on/off, who does the work (agent/model/effort), who supervises
+  (agent/model/effort), review interval, correction rounds, stall minutes, check timeout, notifications.
 
 ## Choosing the worker
 
@@ -116,6 +117,24 @@ muyu orchestration worker-start $(cat ~/.muyu-supervisor/worker-flags 2>/dev/nul
 `--model` and `--effort` only apply to agents that accept them (Claude, Codex, Cursor and others);
 `dsh` always uses its own DeepSeek configuration. Values may only contain letters, digits and
 `. _ : @ / + -`; anything else is ignored and logged.
+
+## Choosing who supervises
+
+Left empty (the default), the chat you give the requirement to is the coordinator: it splits the work,
+starts the workers and answers the plugin's reviews. Set **Who supervises** to an agent (for example
+`codex`, model `gpt-6.2-astra`, effort `high`) and the plugin writes its flags to
+`~/.muyu-supervisor/supervisor-flags`; the chat then hands the whole requirement to a coordinator worker
+of that agent and only relays its final report:
+
+```sh
+muyu orchestration worker-start $(cat ~/.muyu-supervisor/supervisor-flags) --worktree current \
+  --task-title "Coordinator: <name>" --spec-file <file starting with "Supervise: off" and "Role: coordinator">
+```
+
+The coordinator worker first runs `muyu orchestration run-create`, so it owns a Run of its own: its
+workers report to it, the plugin's review mail (sent to `run:<id>`) reaches it, and it may reopen its
+finished workers with fixes. It is not supervised itself (`Supervise: off`; follow-ups sent to it stay
+unsupervised too).
 
 ## Language
 
