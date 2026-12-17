@@ -179,7 +179,26 @@ export class Supervisor {
     this.intervals.push(setInterval(() => this.enqueue(() => this.refresh()), config.tickMs))
     this.intervals.push(setInterval(() => this.enqueue(() => this.readInbox()), config.inboxPollMs))
     this.orca.events.on('agent.status.changed', (event: any) => this.onStatus(event))
+    // The panel lists the lessons of the project in focus; the first event carries the current one.
+    this.orca.events.on('workspace.changed', (event: any) => this.onFocus(event?.context ?? null))
     this.enqueue(() => this.refresh())
+  }
+
+  /** Muyu repo id and name of the focused workspace; null when none is focused. */
+  private focused: { repo: string; name: string } | null = null
+
+  onFocus(context: { workspaceId?: string; displayName?: string } | null): void {
+    const repo = context?.workspaceId ? repoOf(context.workspaceId) : ''
+    if (repo === (this.focused?.repo ?? '')) return
+    this.focused = repo ? { repo, name: context?.displayName || repo } : null
+    this.changed()
+    if (repo) {
+      void this.nameOf(repo, this.focused!.name).then((name) => {
+        if (this.focused?.repo !== repo || this.focused.name === name) return
+        this.focused.name = name
+        this.changed()
+      })
+    }
   }
 
   stop(): void {
@@ -300,7 +319,9 @@ export class Supervisor {
           problems: config.settingProblems
         },
         jobs: [...this.state.jobs].reverse().map(view),
-        lessons: [...this.ledger.lessons]
+        lessonsProject: this.focused?.name ?? null,
+        lessons: this.ledger.lessons
+          .filter((l) => !this.focused || l.repo === this.focused.repo)
           .sort((a, b) => b.count - a.count || b.lastAt - a.lastAt)
           .map((l) => ({ ...l, repoName: l.repoName || repoName(l.repo) })),
         stats: Object.entries(this.ledger.stats).map(([agent, s]) => ({ agent: agentLabel(agent), ...s }))
@@ -526,8 +547,12 @@ export class Supervisor {
   }
 
   /** The project's name as Muyu shows it (worktree folders are named after the task, not the project). */
-  private async projectName(job: Job): Promise<string> {
-    if (!this.repoNames.has(job.repo)) {
+  private projectName(job: Job): Promise<string> {
+    return this.nameOf(job.repo, basename(job.root))
+  }
+
+  private async nameOf(repo: string, fallback: string): Promise<string> {
+    if (!this.repoNames.has(repo)) {
       try {
         const { repos } = await muyu<{ repos: { id: string; displayName?: string; path?: string }[] }>(['repo', 'list'])
         for (const r of repos) this.repoNames.set(r.id, r.displayName || basename(r.path ?? r.id))
@@ -535,7 +560,7 @@ export class Supervisor {
         this.orca.log(`repo list: ${error.message}`)
       }
     }
-    return this.repoNames.get(job.repo) ?? basename(job.root)
+    return this.repoNames.get(repo) ?? fallback
   }
 
   // ---- discovery ----

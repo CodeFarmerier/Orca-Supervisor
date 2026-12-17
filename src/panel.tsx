@@ -226,9 +226,9 @@ function Lane({ title, tone, jobs, maxRounds }: { title: string; tone: Tone; job
   )
 }
 
-function Lessons({ lessons }: { lessons: LessonView[] }) {
+function Lessons({ lessons, project }: { lessons: LessonView[]; project: string | null }) {
   return (
-    <Collapsible title={tr('panel.lessons', { n: lessons.length })}>
+    <Collapsible title={project ? tr('panel.lessonsOf', { n: lessons.length, project }) : tr('panel.lessons', { n: lessons.length })}>
       {lessons.length ? (
         <Stack gap="xs">
           {lessons.map((l) => (
@@ -236,7 +236,9 @@ function Lessons({ lessons }: { lessons: LessonView[] }) {
               <Stack gap="none">
                 <Text size="xs">{l.text}</Text>
                 <Text size="xs" muted>
-                  {tr('panel.lessonItem', { repo: l.repoName || l.repo, count: l.count, source: tr('source.' + l.source) })}
+                  {project
+                    ? tr('panel.lessonItemHere', { count: l.count, source: tr('source.' + l.source) })
+                    : tr('panel.lessonItem', { repo: l.repoName || l.repo, count: l.count, source: tr('source.' + l.source) })}
                 </Text>
               </Stack>
               <Button size="xs" variant="ghost" icon="delete" tooltip={tr('btn.deleteLesson')} onPress={() => plugin.request('supervisor.lessons.delete', { id: l.id }).then(load)}>
@@ -246,7 +248,7 @@ function Lessons({ lessons }: { lessons: LessonView[] }) {
           ))}
         </Stack>
       ) : (
-        <Text size="xs" muted>{tr('panel.lessons.empty')}</Text>
+        <Text size="xs" muted>{tr(project ? 'panel.lessons.emptyHere' : 'panel.lessons.empty')}</Text>
       )}
     </Collapsible>
   )
@@ -446,7 +448,7 @@ export default function Panel() {
           </List>
         </Collapsible>
       ) : null}
-      <Lessons lessons={view.lessons} />
+      <Lessons lessons={view.lessons} project={view.lessonsProject} />
       <Metrics stats={view.stats} />
       <SettingsForm />
       {view.handle ? (
