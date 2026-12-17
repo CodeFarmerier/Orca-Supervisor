@@ -116,6 +116,8 @@ const copiesOf = (job: Job) => scratch(job.id)
 export const workerFlagsFile = join(homedir(), '.muyu-supervisor', 'worker-flags')
 /** Who supervises: empty means the chat itself; otherwise the flags to start a supervising coordinator. */
 export const supervisorFlagsFile = join(homedir(), '.muyu-supervisor', 'supervisor-flags')
+/** Muyu refuses storage values over 262,144 bytes; leave room for its own encoding. */
+const storageLimit = 240_000
 const icon: Record<Check['status'], string> = { pass: '✓', fail: '✗', warn: '!', info: 'i' }
 
 export class Supervisor {
@@ -128,6 +130,8 @@ export class Supervisor {
   private lastRefresh = 0
   /** Muyu's UI language as last reported by the panel (the worker cannot read it itself). */
   private lang: Lang = langOf(systemLocale())
+  /** How much `persistable` had to drop at the last save, so the log says it once. */
+  private saveLevel = 0
   /** Dispatches seen and deliberately not supervised (`Supervise: off`, or a follow-up of one). */
   private ignored = new Set<string>()
   private refreshTimer: ReturnType<typeof setTimeout> | undefined
@@ -397,13 +401,59 @@ export class Supervisor {
       const drop = new Set(finished.slice(0, finished.length - 50).map((j) => j.id))
       this.state.jobs = this.state.jobs.filter((j) => !drop.has(j.id))
     }
-    // JSON round trip drops undefined fields that Muyu would reject as non-JSON.
-    await this.orca.storage.set('state', JSON.parse(JSON.stringify(this.state)))
+    // A failed write only loses what a restart would remember; the panel must still follow along.
+    try {
+      await this.orca.storage.set('state', this.persistable())
+    } catch (error: any) {
+      this.orca.log(`state not saved: ${error?.message ?? error}`)
+    }
     this.changed()
   }
 
+  /**
+   * The state as one storage value under Muyu's limit. File hash lists, which grow with the
+   * worktree, go first: from finished features, then from all of them (a restart then compares
+   * the next review against HEAD instead of the last review). The live state keeps everything.
+   */
+  private persistable(): State {
+    // JSON round trip drops undefined fields that Muyu would reject as non-JSON.
+    const plain = JSON.parse(JSON.stringify(this.state)) as State
+    const fits = () => Buffer.byteLength(JSON.stringify(plain)) <= storageLimit
+    const strip = (j: Job) => {
+      j.baseline.files = []
+      j.reported = null
+      j.dispatchBase = []
+    }
+    let level = 0
+    if (!fits()) {
+      level = 1
+      plain.jobs.filter((j) => !active(j)).forEach(strip)
+    }
+    if (!fits()) {
+      level = 2
+      plain.jobs.forEach(strip)
+    }
+    if (!fits()) {
+      level = 3
+      for (const j of plain.jobs) {
+        j.files = j.files?.slice(0, 200)
+        j.unshown = j.unshown?.slice(0, 200)
+        j.log = j.log.slice(-10)
+      }
+    }
+    if (level !== this.saveLevel) {
+      this.saveLevel = level
+      if (level) this.orca.log(`state is large: saved with less detail (level ${level}); a restart compares the next reviews against HEAD`)
+    }
+    return plain
+  }
+
   private async saveLedger(): Promise<void> {
-    await this.orca.storage.set('ledger', JSON.parse(JSON.stringify(this.ledger)))
+    try {
+      await this.orca.storage.set('ledger', JSON.parse(JSON.stringify(this.ledger)))
+    } catch (error: any) {
+      this.orca.log(`ledger not saved: ${error?.message ?? error}`)
+    }
     this.changed()
   }
 

@@ -16,6 +16,13 @@ const sensitiveText =
   /-----BEGIN [^\n]*PRIVATE KEY|(?:password|passwd|secret|api[-_]?key|authorization|token|access[-_]?key|private[-_]?key)["'\s]*[:=]\s*\S|\b(?:gh[pousr]_|github_pat_|sk-|AKIA|xox[baprs]-|Bearer\s+|eyJ)[\w./+=-]{12,}|:\/\/[^\s/]+:[^\s/]+@|^[+ -][a-z0-9+/]{64,}=*$/im
 const dependency =
   /(?:^|\/)(?:package(?:-lock)?\.json|pnpm-lock\.yaml|yarn\.lock|bun\.lockb?|pubspec\.(?:yaml|lock)|Cargo\.(?:toml|lock)|go\.(?:mod|sum)|pom\.xml|build\.gradle(?:\.kts)?|requirements[^/]*\.txt|pyproject\.toml|poetry\.lock|uv\.lock|Podfile(?:\.lock)?|composer\.(?:json|lock))$/i
+/**
+ * Package-manager and tool caches. Untracked files under them are skipped: a worker that installs
+ * dependencies into a cache the repo does not ignore (a `.pnpm-store` with 25,000 files) would
+ * otherwise be hashed, copied and stored on every review.
+ */
+const cacheFolder =
+  /^(.*?(?:^|\/)(?:node_modules|\.pnpm-store|bower_components|\.yarn\/(?:cache|unplugged)|\.npm|\.venv|__pycache__|\.gradle|\.tox|\.mypy_cache|\.pytest_cache|\.ruff_cache|\.cache)\/)/
 const digest = (data: string) => createHash('sha256').update(data).digest('hex')
 
 export type Baseline = { root: string; head: string; files: [string, string][] }
@@ -112,10 +119,17 @@ async function snapshot(root: string) {
     '--untracked-files=all', '--ignore-submodules=none'
   ])
   const entries = new Map<string, Entry>()
+  /** Cache folder → untracked files skipped in it. */
+  const skipped = new Map<string, number>()
   let head = ''
   for (const row of output.split('\0')) {
     if (row.startsWith('# branch.oid ')) head = row.slice(13)
     if (!row || row.startsWith('# ')) continue
+    const cache = row.startsWith('? ') ? cacheFolder.exec(row.slice(2))?.[1] : undefined
+    if (cache) {
+      skipped.set(cache, (skipped.get(cache) ?? 0) + 1)
+      continue
+    }
     // Porcelain v2: ordinary and unmerged records have seven and nine fields before the path.
     const match = /^(?:1 (?:[^ ]+ ){7}|u (?:[^ ]+ ){9}|\? )([\s\S]+)$/.exec(row)
     if (!match) continue
@@ -134,7 +148,7 @@ async function snapshot(root: string) {
     entries.set(file, { hash: hash.digest('hex'), stat, type: row[0], tracked: row[0] !== '?' || Boolean(previous), dirtySubmodule })
   }
   if (!head) throw new Error('could not read HEAD')
-  return { dir, head, entries }
+  return { dir, head, entries, skipped }
 }
 
 export async function capture(root: string): Promise<Baseline> {
@@ -166,7 +180,7 @@ export type Since = { copies: string; hashes: [string, string][] }
 
 /** `carry`: files a previous review could not show (truncated); shown again against HEAD. */
 export async function inspect(baseline: Baseline, scope: string[], includeDiff: boolean, since?: Since, carry: string[] = []): Promise<Evidence> {
-  const { dir, head, entries } = await snapshot(baseline.root)
+  const { dir, head, entries, skipped } = await snapshot(baseline.root)
   const before = new Map(baseline.files)
   const files = [...new Set([...before.keys(), ...entries.keys()])]
     .filter((file) => before.get(file) !== entries.get(file)?.hash)
@@ -192,6 +206,10 @@ export async function inspect(baseline: Baseline, scope: string[], includeDiff: 
   if (sensitive.length) add('sensitive', 'warn', 'sensitive.warn', { count: sensitive.length })
   if (conflicts.length) add('conflicts', 'fail', 'conflicts.fail', { files: sample(conflicts) })
   if (dirtyModules.length) add('submodules', 'fail', 'submodules.fail', { files: sample(dirtyModules) })
+  if (skipped.size) {
+    const count = [...skipped.values()].reduce((a, b) => a + b, 0)
+    add('cache', 'warn', 'cache.warn', { count, folders: sample([...skipped.keys()].sort()) })
+  }
 
   const tracked = files.filter((f) => entries.get(f)?.tracked)
   if (tracked.length) {
