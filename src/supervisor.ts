@@ -90,6 +90,8 @@ export type Job = {
   forceReview?: boolean
   /** Pending review seq for which the "no answer" notification went out. */
   staleNotified?: number
+  /** The failing checks in the last review mail; only a new failure skips the review interval. */
+  failingSent?: string[]
 }
 /** `optOut`: terminals of workers started with `Supervise: off`; their follow-up dispatches stay unsupervised. */
 type State = { handle: string | null; jobs: Job[]; optOut?: string[] }
@@ -116,6 +118,8 @@ const copiesOf = (job: Job) => scratch(job.id)
 export const workerFlagsFile = join(homedir(), '.muyu-supervisor', 'worker-flags')
 /** Who supervises: empty means the chat itself; otherwise the flags to start a supervising coordinator. */
 export const supervisorFlagsFile = join(homedir(), '.muyu-supervisor', 'supervisor-flags')
+/** The failing checks, as compared between reviews. */
+export const failingOf = (checks: Check[]) => checks.filter((c) => c.status === 'fail').map((c) => `${c.id}: ${c.detail}`)
 /** Muyu refuses storage values over 262,144 bytes; leave room for its own encoding. */
 const storageLimit = 240_000
 const icon: Record<Check['status'], string> = { pass: '✓', fail: '✗', warn: '!', info: 'i' }
@@ -756,8 +760,8 @@ export class Supervisor {
       return
     }
     job.forceReview = false
-    const failing = ev.checks.some((c) => c.status === 'fail')
-    if (!failing) {
+    // A new failure is mailed at once; one the coordinator has already seen waits like any change.
+    if (failingOf(ev.checks).every((f) => job.failingSent?.includes(f))) {
       if (job.pending && Date.now() - job.pending.sentAt < config.pendingTimeoutMs) return
       const wait = job.lastReportAt + config.minReviewIntervalMs - Date.now()
       if (wait > 0) return this.schedule(job.root, wait)
@@ -863,6 +867,7 @@ export class Supervisor {
       await saveCopies(job.root, copiesOf(job), ev.files).catch((e) => this.orca.log(`copies: ${e.message}`))
     }
     job.lastReportAt = Date.now()
+    if (ev) job.failingSent = failingOf(ev.checks)
     if (ev) this.note(job, 'log.sent', { kind: '@kind.' + kind, seq, files: ev.files.length, failing: ev.checks.filter((c) => c.status === 'fail').length })
     else this.note(job, 'log.sentNotice', { kind: '@kind.' + kind, seq })
     if (kind === 'takeover') this.notify('notif.takeover', 'notif.takeoverBody', { title: job.title })
