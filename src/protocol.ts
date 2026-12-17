@@ -19,6 +19,8 @@ export type JobView = {
   scope: string[]
   phase: 'working' | 'review' | 'passed' | 'takeover' | 'closed'
   rounds: number
+  /** FIX replies mid-work, which use no round. */
+  steers: number
   dispatchId: string
   dispatchCount: number
   startedAt: number
@@ -62,6 +64,7 @@ export type StatsView = {
   finished: number
   firstPass: number
   rounds: number
+  steers: number
   takeovers: number
   replans: number
   mismatches: number

@@ -15,6 +15,8 @@ export type Stats = {
   finished: number
   firstPass: number
   rounds: number
+  /** FIX replies mid-work (no round used). */
+  steers: number
   takeovers: number
   replans: number
   mismatches: number
@@ -27,7 +29,7 @@ export type Ledger = { lessons: Lesson[]; stats: Record<string, Stats> }
 
 export const emptyLedger = (): Ledger => ({ lessons: [], stats: {} })
 export const emptyStats = (): Stats => ({
-  finished: 0, firstPass: 0, rounds: 0, takeovers: 0, replans: 0, mismatches: 0, stalls: 0, gateFailures: 0, durationMs: 0
+  finished: 0, firstPass: 0, rounds: 0, steers: 0, takeovers: 0, replans: 0, mismatches: 0, stalls: 0, gateFailures: 0, durationMs: 0
 })
 
 const normal = (text: string) => text.toLowerCase().replace(/[\s。．.!！]+$/g, '').replace(/\s+/g, ' ').trim()

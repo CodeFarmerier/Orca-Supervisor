@@ -139,6 +139,7 @@ function ActiveJob({ job, maxRounds }: { job: JobView; maxRounds: number }) {
           <Badge tone={job.rounds >= maxRounds ? 'danger' : job.rounds ? 'warning' : 'neutral'}>
             {tr('badge.rounds', { n: job.rounds, max: maxRounds })}
           </Badge>
+          {job.steers ? <Badge>{tr('badge.steers', { n: job.steers })}</Badge> : null}
           {job.blocked ? <Badge tone="danger">{tr('badge.blocked', { detail: job.blocked })}</Badge> : null}
           {job.humanWait ? <Badge tone="danger">{tr('badge.humanWait')}</Badge> : null}
           {job.gating ? <Badge tone="accent">{tr('badge.gating')}</Badge> : job.checkCmds.length ? <Badge>{tr('badge.checks', { n: job.checkCmds.length })}</Badge> : null}
@@ -263,6 +264,7 @@ function Metrics({ stats }: { stats: StatsView[] }) {
                 { label: tr('metric.finished'), value: s.finished },
                 { label: tr('metric.firstPass'), value: pct(s.firstPass, s.finished), tone: s.finished && s.firstPass / s.finished >= 0.7 ? 'success' : 'warning' },
                 { label: tr('metric.rounds'), value: s.rounds },
+                { label: tr('metric.steers'), value: s.steers ?? 0 },
                 { label: tr('metric.takeovers'), value: s.takeovers, tone: s.takeovers ? 'danger' : 'neutral' },
                 { label: tr('metric.replans'), value: s.replans },
                 { label: tr('metric.mismatches'), value: s.mismatches, tone: s.mismatches ? 'warning' : 'neutral' },

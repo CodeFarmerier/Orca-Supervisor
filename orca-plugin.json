@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "id": "muyu-supervisor",
   "name": "Muyu Supervisor",
-  "version": "0.6.3",
+  "version": "0.7.0",
   "repository": "https://github.com/CodeFarmerier/Orca-Supervisor",
   "description": "由派发 Worker 的会话监督 Muyu 编排 Worker：执行中审查改动、运行任务的检查命令、发出停滞提醒、统计纠偏轮次，达到上限时由该会话接管。在设置中选择干活的 Agent 和模型。 Lets the chat that starts Muyu orchestration workers supervise them: reviews their changes while they work, runs the task's checks, raises stall alerts, counts correction rounds and has the chat take over at the limit. Choose the worker agent and model in the settings.",
   "engines": {
@@ -80,7 +80,7 @@
       {
         "key": "maxRounds",
         "title": "接管前的纠偏轮次 · Correction rounds before takeover",
-        "description": "纠偏（FIX）达到这么多轮后，由主控（派发 Worker 的会话）接管该功能。 After this many FIX rounds the coordinator (the chat that started the worker) takes the feature over.",
+        "description": "交付被打回（对交付审查回复 FIX）达到这么多轮后，由主控（派发 Worker 的会话）接管该功能。Worker 还在干活时回复的 FIX 只是过程中指正，不计轮次。 After this many rejected deliveries (FIX replies to a delivery review) the coordinator (the chat that started the worker) takes the feature over. FIX replies while the worker is still running steer it and use no round.",
         "type": "integer",
         "default": 3,
         "minimum": 1,

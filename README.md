@@ -72,17 +72,19 @@ The coordinator steers supervision with lines in the worker's task spec:
    |---|---|
    | `OK` (继续) | on track / alert handled |
    | `PASS` (通过) | delivery accepted; the feature is closed |
-   | `FIX: …` (修复) | fixes sent to the worker; uses one correction round |
+   | `FIX: …` (修复) | fixes sent to the worker. After a delivery review it uses one correction round; while the worker is still running it only steers it (counted separately, no round) |
    | `REPLAN: …` (重新规划) | the task spec was wrong and has been corrected; no round. A `Scope:` line in the reply replaces the scope. |
    | `TAKEOVER` (接管) | the coordinator finishes the feature itself; `DONE` (完成) when finished |
    | `BLOCKED: …` (受阻) | needs the user; desktop notification |
 
    A line `LESSON: <general rule>` (教训/经验) in any reply is stored as a lesson for the project.
-7. **Rounds and takeover.** The first attempt is free; each FIX uses a round. After the last round
-   only TAKEOVER is offered: the coordinator stops the worker and finishes the feature itself.
+7. **Rounds and takeover.** A round is a rejected delivery: only a FIX in reply to a delivery review
+   uses one. FIX in reply to a progress review or an attention mail steers the running worker and
+   uses no round (the panel shows it as "Steered n×"). After the last round only TAKEOVER is offered:
+   the coordinator stops the worker and finishes the feature itself.
 8. **Lessons and metrics.** Lessons are kept per project (also detected automatically, such as workers
    under-reporting changed files) and sent to every new worker. Metrics per worker agent: finished,
-   first-pass rate, correction rounds caused, takeovers, replans, report mismatches, stall
+   first-pass rate, correction rounds caused, mid-work corrections, takeovers, replans, report mismatches, stall
    alerts, check failures, average time.
 
 The coordinator must send fixes and start workers itself: Muyu only lets the Run's coordinator reopen a

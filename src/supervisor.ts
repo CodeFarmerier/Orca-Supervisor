@@ -90,6 +90,8 @@ export type Job = {
   forceReview?: boolean
   /** Pending review seq for which the "no answer" notification went out. */
   staleNotified?: number
+  /** FIX replies to progress reviews and alerts: steering mid-work, which uses no round. */
+  steers?: number
   /** The failing checks in the last review mail; only a new failure skips the review interval. */
   failingSent?: string[]
 }
@@ -263,6 +265,7 @@ export class Supervisor {
       scope: job.scope,
       phase: job.phase,
       rounds: job.rounds,
+      steers: job.steers ?? 0,
       dispatchId: job.dispatchId,
       dispatchCount: job.dispatches.length,
       startedAt: job.startedAt,
@@ -937,12 +940,9 @@ export class Supervisor {
       lines.push(
         'The worker is still running. Review direction and clear mistakes only, against the original task.',
         '- On track → reply OK',
-        ...(job.rounds >= max
-          ? ['- Off track → all correction rounds are used: reply TAKEOVER and finish it yourself.']
-          : [
-              `- Off track → send it fixes now (it gets them mid-task): ${send}`,
-              `  then reply FIX: <one-line summary>   (uses correction round ${job.rounds + 1}/${max})`
-            ]),
+        `- Off track → send it fixes now (it gets them mid-task): ${send}`,
+        '  then reply FIX: <one-line summary>   (steering mid-work uses no round; only fixes after delivery do)',
+        '  Keep mid-work FIX for direction and clear mistakes; collect small issues for the delivery review.',
         '- The task spec itself was wrong → send the worker the corrected requirements, then reply REPLAN: <what changed>   (does not use a round)',
         '- Not salvageable → reply TAKEOVER and do it yourself.',
         verdictHelp
@@ -1009,6 +1009,8 @@ export class Supervisor {
     const word = verdictAliases[token] ?? token.toUpperCase()
     const detail = body.slice(token.length).replace(/^\s*[:：,，-]\s*/, '').split(/\n|\|\s*(?:LESSON|教训|经验)/i)[0].trim()
     const current = job.pending?.seq === seq
+    // What the reply answers: a late reply to an older mail is judged by where the feature stands.
+    const midWork = current ? job.pending!.kind === 'progress' || job.pending!.kind === 'alert' : job.phase === 'working'
     this.note(job, 'log.replied', { seq, body: body.slice(0, 200) })
     if (current) job.pending = null
     const lessons = lessonsIn(body)
@@ -1029,6 +1031,14 @@ export class Supervisor {
         if (job.phase === 'review') this.close(job, 'passed', 'log.accepted')
         return
       case 'FIX':
+        if (midWork) {
+          // Steering a running worker: counted, but only a rejected delivery uses a round.
+          job.steers = (job.steers ?? 0) + 1
+          bump(this.ledger, job.agent, { steers: 1 })
+          job.lastFingerprint = null
+          this.note(job, 'log.steer', { detail })
+          return
+        }
         if (job.rounds >= config.maxRounds) return toTakeover()
         job.rounds++
         bump(this.ledger, job.agent, { rounds: 1 })
