@@ -4,7 +4,8 @@
   "type": "module",
   "scripts": {
     "typecheck": "tsc --noEmit -p .",
-    "sync-manifest": "tsx scripts/sync-manifest.mts"
+    "sync-manifest": "tsx scripts/sync-manifest.mts",
+    "test": "muyu plugin test ."
   },
   "devDependencies": {
     "@types/node": "^22.0.0",

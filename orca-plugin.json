@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "id": "muyu-supervisor",
   "name": "Muyu Supervisor",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "repository": "https://github.com/CodeFarmerier/Orca-Supervisor",
   "description": "由派发 Worker 的会话监督 Muyu 编排 Worker：执行中审查改动、运行任务的检查命令、发出停滞提醒、统计纠偏轮次，达到上限时由该会话接管。在设置中选择干活的 Agent 和模型。 Lets the chat that starts Muyu orchestration workers supervise them: reviews their changes while they work, runs the task's checks, raises stall alerts, counts correction rounds and has the chat take over at the limit. Choose the worker agent and model in the settings.",
   "engines": {
@@ -53,82 +53,20 @@
         "default": true
       },
       {
-        "key": "workerAgent",
-        "title": "谁来干活（Agent） · Who does the work (agent)",
-        "description": "写代码的 Worker 用哪个 Muyu Agent，如 dsh（DeepSeek）、codex、claude。留空即 dsh。插件把它写入 ~/.muyu-supervisor/worker-flags，派发命令从那里读取。 Muyu agent id of the workers that write the code, such as dsh (DeepSeek), codex or claude. Empty means dsh. The plugin writes it to ~/.muyu-supervisor/worker-flags, which the dispatch command reads.",
+        "key": "worker",
+        "title": "谁来干活 · Who does the work",
+        "description": "写代码的 Worker 用哪个模型，后面可以接推理强度，如「gpt-6.2-astra high」「claude-sonnet-5-5」。Agent（Codex、Claude …）按 Muyu 的模型目录由模型自动确定。DeepSeek 模型会启动 dsh，dsh 始终用它自己配置的模型。留空即 dsh。写入 ~/.muyu-supervisor/worker-flags，派发命令从那里读取。 The model of the workers that write the code, optionally followed by a reasoning effort, such as \"gpt-6.2-astra high\" or \"claude-sonnet-5-5\". The agent (Codex, Claude …) follows from the model in Muyu's model catalog. DeepSeek models start dsh, which always uses its own configured model. Empty means dsh. Written to ~/.muyu-supervisor/worker-flags, which the dispatch command reads.",
         "type": "string",
-        "default": "dsh",
+        "default": "",
         "placeholder": "dsh"
       },
       {
-        "key": "workerModel",
-        "title": "谁来干活（模型） · Who does the work (model)",
-        "description": "可选，通过 --model 传入的模型 ID。留空则用该 Agent 自己的默认模型。只对支持 --model 的 Agent 有效（Claude、Codex、Cursor 等）；dsh 始终使用它自己的 DeepSeek 配置。 Optional model id passed with --model. Empty uses the agent's own default. Only for agents that accept --model (Claude, Codex, Cursor and others); dsh always uses its own DeepSeek configuration.",
+        "key": "supervisor",
+        "title": "谁来监督 · Who supervises",
+        "description": "留空：你提需求的这个会话自己拆分、派发并审查 Worker。填模型，后面可以接推理强度（如「gpt-6.2-astra high」）：该会话把整个需求交给运行这个模型的主控，由它拆分、派发、审查并回报。写入 ~/.muyu-supervisor/supervisor-flags。 Empty: the chat you give the requirement to splits it, starts the workers and reviews them itself. A model, optionally followed by an effort (such as \"gpt-6.2-astra high\"): that chat hands the whole requirement to a coordinator running this model, which splits, dispatches, reviews and reports back. Written to ~/.muyu-supervisor/supervisor-flags.",
         "type": "string",
         "default": "",
-        "placeholder": "gpt-6.2-astra"
-      },
-      {
-        "key": "workerEffort",
-        "title": "谁来干活（推理强度） · Who does the work (effort)",
-        "description": "通过 --effort 传入的推理强度（需要先填写上面的模型）。 Reasoning effort passed with --effort (needs a model above).",
-        "type": "string",
-        "default": "",
-        "enum": [
-          "",
-          "low",
-          "medium",
-          "high",
-          "xhigh",
-          "max"
-        ],
-        "enumLabels": [
-          "Agent 默认 · Agent default",
-          "低 · low",
-          "中 · medium",
-          "高 · high",
-          "很高 · xhigh",
-          "最高 · max"
-        ]
-      },
-      {
-        "key": "supervisorAgent",
-        "title": "谁来监督（Agent） · Who supervises (agent)",
-        "description": "留空：你提需求的这个会话自己拆分、派发并审查 Worker。填 Agent ID（如 codex、claude）：该会话把整个需求交给这个 Agent 做主控，由它拆分、派发、审查并回报。写入 ~/.muyu-supervisor/supervisor-flags。 Empty: the chat you give the requirement to splits it, starts the workers and reviews them itself. An agent id such as codex or claude: that chat hands the whole requirement to a coordinator of this agent, which splits, dispatches, reviews and reports back. Written to ~/.muyu-supervisor/supervisor-flags.",
-        "type": "string",
-        "default": "",
-        "placeholder": "codex"
-      },
-      {
-        "key": "supervisorModel",
-        "title": "谁来监督（模型） · Who supervises (model)",
-        "description": "可选，通过 --model 传入的模型 ID，如 gpt-6.2-astra。留空则用该 Agent 自己的默认模型。上面的 Agent 留空时不起作用。 Optional model id passed with --model, such as gpt-6.2-astra. Empty uses the agent's own default. Ignored while the agent above is empty.",
-        "type": "string",
-        "default": "",
-        "placeholder": "gpt-6.2-astra"
-      },
-      {
-        "key": "supervisorEffort",
-        "title": "谁来监督（推理强度） · Who supervises (effort)",
-        "description": "通过 --effort 传入的推理强度（需要先填写上面的模型）。 Reasoning effort passed with --effort (needs a model above).",
-        "type": "string",
-        "default": "",
-        "enum": [
-          "",
-          "low",
-          "medium",
-          "high",
-          "xhigh",
-          "max"
-        ],
-        "enumLabels": [
-          "Agent 默认 · Agent default",
-          "低 · low",
-          "中 · medium",
-          "高 · high",
-          "很高 · xhigh",
-          "最高 · max"
-        ]
+        "placeholder": "gpt-6.2-astra high"
       },
       {
         "key": "reviewIntervalSeconds",

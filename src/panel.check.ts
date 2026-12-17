@@ -70,5 +70,7 @@ export default defineCheck({
       }
     }
   },
-  paused: { settings: { enabled: false } }
+  paused: { settings: { enabled: false } },
+  // A model with an effort for the workers, and a supervisor setting nothing can start.
+  roles: { settings: { worker: 'gpt-6.2-astra high', supervisor: 'llama-9' } }
 })

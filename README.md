@@ -99,30 +99,44 @@ plugin links it to the same feature and keeps counting.
   runs. Pressing it shows a summary. Palette: *Show status*, *Pause or resume*.
 - **Desktop notifications**: a worker waiting on a human, BLOCKED, a review unanswered for a long time, a
   takeover.
-- **Settings → Muyu Supervisor**: on/off, who does the work (agent/model/effort), who supervises
-  (agent/model/effort), review interval, correction rounds, stall minutes, check timeout, notifications.
+- **Settings → Muyu Supervisor**: on/off, who does the work, who supervises, review interval, correction
+  rounds, stall minutes, check timeout, notifications.
+
+## Choosing a model
+
+**Who does the work** and **Who supervises** each take a model, optionally followed by a reasoning
+effort: `gpt-6.2-astra high`, `claude-sonnet-5-5`, `opus max`. The agent follows from the model: the
+plugin looks it up in Muyu's model catalog (`agent-model-catalog.db`, the models each agent has
+discovered) and, for models the catalog has not seen, by name (`gpt-*` → Codex, `claude-*`/opus/sonnet →
+Claude, `deepseek*` → dsh). An agent id on its own (`dsh`, `codex`, `cursor`) starts that agent with its
+default model. The panel's settings section offers the catalog as a model dropdown, plus an effort
+dropdown for models that have efforts.
+
+Muyu picks a model at launch only for Claude, Codex, Cursor, Antigravity, Grok, Muse, OMP and Pi. Other
+agents, dsh included, run the model from their own config, so any DeepSeek model simply means dsh. A
+setting that names nothing Muyu can start falls back to its default (dsh / this chat), and the panel
+says so.
 
 ## Choosing the worker
 
 The plugin does not start workers; the coordinator does. So that the setting decides who does the work,
-the plugin writes the chosen flags to `~/.muyu-supervisor/worker-flags` whenever settings load or change,
-for example `--agent dsh` (the default) or `--agent codex --model gpt-6.2-astra --effort high`. The
-coordinator's instructions dispatch with:
+the plugin writes the resolved flags to `~/.muyu-supervisor/worker-flags` whenever settings load or
+change, for example `--agent dsh` (the default) or `--agent codex --model gpt-6.2-astra --effort high`.
+The coordinator's instructions dispatch with:
 
 ```sh
 muyu orchestration worker-start $(cat ~/.muyu-supervisor/worker-flags 2>/dev/null || echo --agent dsh) \
   --worktree new-child --name <name> --setup skip --task-title "<title>" --spec "<spec>"
 ```
 
-`--model` and `--effort` only apply to agents that accept them (Claude, Codex, Cursor and others);
-`dsh` always uses its own DeepSeek configuration. Values may only contain letters, digits and
-`. _ : @ / + -`; anything else is ignored and logged.
+Models may only contain letters, digits and `. _ : @ / + -` (the file is read unquoted by a shell);
+catalog models with other characters, such as `claude-fable-5-2[1m]`, are not offered.
 
 ## Choosing who supervises
 
 Left empty (the default), the chat you give the requirement to is the coordinator: it splits the work,
-starts the workers and answers the plugin's reviews. Set **Who supervises** to an agent (for example
-`codex`, model `gpt-6.2-astra`, effort `high`) and the plugin writes its flags to
+starts the workers and answers the plugin's reviews. Set **Who supervises** to a model (for example
+`gpt-6.2-astra high`) and the plugin writes its flags to
 `~/.muyu-supervisor/supervisor-flags`; the chat then hands the whole requirement to a coordinator worker
 of that agent and only relays its final report:
 

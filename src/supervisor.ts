@@ -12,6 +12,7 @@ import {
   type Baseline, type Check, type Evidence
 } from './evidence'
 import { runChecks, type GateResult } from './gate'
+import { flagsOf, labelOf, readCatalog, resolveChoice, type Choice, type ModelOption } from './models'
 import { langOf, list, systemLocale, t, verdictAliases, type Args, type Lang } from './i18n'
 import { addLesson, agentLabel, bump, emptyLedger, lessonsFor, lessonsIn, type Ledger } from './ledger'
 import type { JobView, SupervisorView } from './protocol'
@@ -25,13 +26,11 @@ export const config = {
   maxRounds: 3,
   stallMs: 10 * 60_000,
   /** Who the coordinator starts as a worker; written to `workerFlagsFile` for its dispatch command. */
-  workerAgent: 'dsh',
-  workerModel: '',
-  workerEffort: '',
-  /** Empty: the chat that starts the workers supervises them. Otherwise it hands the requirement to this agent. */
-  supervisorAgent: '',
-  supervisorModel: '',
-  supervisorEffort: '',
+  worker: { agent: 'dsh', model: '', effort: '' } as Choice,
+  /** null: the chat that starts the workers supervises them. Otherwise it hands the requirement to this choice. */
+  supervisor: null as Choice | null,
+  /** Settings that named nothing Muyu can start, shown in the panel. */
+  settingProblems: [] as { key: string; detail: string }[],
   notifications: true,
   checkTimeoutMs: 10 * 60_000,
   tickMs: 20_000,
@@ -117,13 +116,6 @@ const copiesOf = (job: Job) => scratch(job.id)
 export const workerFlagsFile = join(homedir(), '.muyu-supervisor', 'worker-flags')
 /** Who supervises: empty means the chat itself; otherwise the flags to start a supervising coordinator. */
 export const supervisorFlagsFile = join(homedir(), '.muyu-supervisor', 'supervisor-flags')
-/** Read with `$(cat …)` in a shell command: only plain id characters may get in. */
-const safeId = (value: string) => /^[A-Za-z0-9._:@/+-]*$/.test(value)
-/** `--agent a --model m --effort e`; Muyu accepts --effort only together with --model. */
-export const workerFlags = (agent: string, model: string, effort: string) =>
-  `--agent ${agent || 'dsh'}` + (model ? ` --model ${model}` + (effort ? ` --effort ${effort}` : '') : '')
-/** `codex · gpt-6.2-astra · high` for the panel. */
-const workerLabel = (agent: string, model: string, effort: string) => [agent, model, model && effort].filter(Boolean).join(' · ')
 const icon: Record<Check['status'], string> = { pass: '✓', fail: '✗', warn: '!', info: 'i' }
 
 export class Supervisor {
@@ -189,6 +181,11 @@ export class Supervisor {
     }
   }
 
+  /** Muyu's model catalog, for resolving the role settings and for the panel's dropdowns. */
+  async models(): Promise<ModelOption[]> {
+    return readCatalog()
+  }
+
   private async loadSettings(): Promise<void> {
     let s: Record<string, unknown>
     try {
@@ -203,18 +200,20 @@ export class Supervisor {
     if (num('reviewIntervalSeconds') >= 15) config.minReviewIntervalMs = num('reviewIntervalSeconds') * 1000
     if (num('maxRounds') >= 1) config.maxRounds = Math.floor(num('maxRounds'))
     if (num('stallMinutes') >= 1) config.stallMs = num('stallMinutes') * 60_000
-    const id = (key: string, fallback: string) => {
-      const value = typeof s[key] === 'string' ? (s[key] as string).trim() : fallback
-      if (safeId(value)) return value
-      this.orca.log(`setting ${key} ignored: "${value}" may only contain letters, digits and . _ : @ / + -`)
-      return fallback
+    const options = await this.models()
+    const problems: { key: string; detail: string }[] = []
+    const choice = (key: string): Choice | null => {
+      try {
+        return resolveChoice(typeof s[key] === 'string' ? (s[key] as string) : '', options)
+      } catch (error: any) {
+        problems.push({ key, detail: String(error?.message ?? error) })
+        this.orca.log(`setting ${key} ignored: ${error?.message ?? error}`)
+        return null
+      }
     }
-    config.workerAgent = id('workerAgent', 'dsh') || 'dsh'
-    config.workerModel = id('workerModel', '')
-    config.workerEffort = id('workerEffort', '')
-    config.supervisorAgent = id('supervisorAgent', '')
-    config.supervisorModel = id('supervisorModel', '')
-    config.supervisorEffort = id('supervisorEffort', '')
+    config.worker = choice('worker') ?? { agent: 'dsh', model: '', effort: '' }
+    config.supervisor = choice('supervisor')
+    config.settingProblems = problems
     config.notifications = s.notifications !== false
     if (num('checkTimeoutMinutes') >= 1) config.checkTimeoutMs = num('checkTimeoutMinutes') * 60_000
     await this.writeWorkerFlags()
@@ -227,9 +226,8 @@ export class Supervisor {
   private async writeWorkerFlags(): Promise<void> {
     try {
       await mkdir(dirname(workerFlagsFile), { recursive: true })
-      await writeFile(workerFlagsFile, workerFlags(config.workerAgent, config.workerModel, config.workerEffort) + '\n')
-      const supervisor = config.supervisorAgent ? workerFlags(config.supervisorAgent, config.supervisorModel, config.supervisorEffort) + '\n' : ''
-      await writeFile(supervisorFlagsFile, supervisor)
+      await writeFile(workerFlagsFile, flagsOf(config.worker) + '\n')
+      await writeFile(supervisorFlagsFile, config.supervisor ? flagsOf(config.supervisor) + '\n' : '')
     } catch (error: any) {
       this.orca.log(`worker flags not written: ${error?.message ?? error}`)
     }
@@ -276,8 +274,9 @@ export class Supervisor {
           reviewIntervalSeconds: Math.round(config.minReviewIntervalMs / 1000),
           maxRounds: config.maxRounds,
           stallMinutes: Math.round(config.stallMs / 60_000),
-          worker: workerLabel(config.workerAgent, config.workerModel, config.workerEffort),
-          supervisor: config.supervisorAgent ? workerLabel(config.supervisorAgent, config.supervisorModel, config.supervisorEffort) : ''
+          worker: labelOf(config.worker),
+          supervisor: config.supervisor ? labelOf(config.supervisor) : '',
+          problems: config.settingProblems
         },
         jobs: [...this.state.jobs].reverse().map(view),
         lessons: [...this.ledger.lessons]

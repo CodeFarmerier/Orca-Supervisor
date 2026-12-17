@@ -10,6 +10,7 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
   const s = new Supervisor(orca)
   supervisor = s
   orca.panels.handle('supervisor.state', () => s.snapshot())
+  orca.panels.handle('supervisor.models', () => s.models())
   orca.panels.handle('supervisor.forget', ({ id }) => s.forget(id))
   orca.panels.handle('supervisor.reviewNow', ({ id }) => s.reviewNow(id))
   orca.panels.handle('supervisor.locale', ({ locale }) => s.setLocale(locale))

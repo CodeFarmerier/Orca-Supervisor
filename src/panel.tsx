@@ -31,7 +31,8 @@ import {
 } from 'orca'
 import { known, langOf, t, type Args } from './i18n'
 import type { CheckView, JobView, LessonView, StatsView, SupervisorView } from './protocol'
-import { optionKey, SETTINGS } from './settings-meta'
+import type { ModelOption } from './models'
+import { optionKey, SETTINGS, type SettingMeta } from './settings-meta'
 
 const state = atom<SupervisorView | null>(null)
 /** Current setting values (defaults included), edits not yet saved, and per-field errors. */
@@ -39,6 +40,8 @@ const values = atom<Record<string, unknown> | null>(null)
 const drafts = atom<Record<string, string>>({})
 const fieldErrors = atom<Record<string, string>>({})
 const saved = atom(false)
+/** Muyu's model catalog; empty when it cannot be read, and the role settings fall back to text fields. */
+const models = atom<ModelOption[]>([])
 const error = atom<string | null>(null)
 const tr = (key: string, args?: Args) => t(langOf(env.locale), key, args)
 
@@ -56,6 +59,11 @@ async function loadSettings(): Promise<void> {
     set(values, (await settings.get()) as Record<string, unknown>)
   } catch {
     // No settings access: the form stays hidden.
+  }
+  try {
+    set(models, await plugin.request('supervisor.models'))
+  } catch {
+    set(models, [])
   }
 }
 
@@ -280,6 +288,44 @@ const DEFAULT_OPTION = '(default)'
 const toOption = (v: string) => (v === '' ? DEFAULT_OPTION : v)
 const fromOption = (v: string) => (v === DEFAULT_OPTION ? '' : v)
 
+const effortLabel = (e: { value: string; label: string }) => (known(`effort.${e.value}`) ? tr(`effort.${e.value}`) : e.label)
+
+/** A role setting ("gpt-6.2-astra high") as a model dropdown plus, when the model has them, an effort dropdown. */
+function ModelPicker({ meta, value }: { meta: SettingMeta; value: string }) {
+  const [first = '', effort = ''] = value.trim().split(/\s+/)
+  const options = read(models)
+  const picked = options.find((o) => (o.model || o.agent) === first)
+  const choices = [
+    { value: DEFAULT_OPTION, label: tr(`set.${meta.key}.opt.default`) },
+    ...options.map((o) => ({ value: o.model || o.agent, label: o.model ? `${o.agent} · ${o.label}` : o.agent })),
+    // Typed in Settings and not in the catalog: keep it selectable.
+    ...(first && !picked ? [{ value: first, label: first }] : [])
+  ]
+  const title = tr(`set.${meta.key}.title`)
+  return (
+    <Field label={title} description={tr(`set.${meta.key}.desc`)}>
+      <Stack gap="xs">
+        <Select
+          label={title}
+          labelHidden
+          value={toOption(first)}
+          options={choices}
+          // Efforts differ between models: a new model starts at its default.
+          onChange={(v) => void settings.set(meta.key, fromOption(v))}
+        />
+        {picked?.efforts.length ? (
+          <Select
+            label={tr('set.effort')}
+            value={toOption(effort)}
+            options={[{ value: DEFAULT_OPTION, label: tr('opt.default') }, ...picked.efforts.map((e) => ({ value: e.value, label: effortLabel(e) }))]}
+            onChange={(v) => void settings.set(meta.key, fromOption(v) ? `${first} ${fromOption(v)}` : first)}
+          />
+        ) : null}
+      </Stack>
+    </Field>
+  )
+}
+
 function SettingsForm() {
   const current = read(values)
   if (!current) return null
@@ -301,6 +347,7 @@ function SettingsForm() {
               </Stack>
             )
           }
+          if (s.models && read(models).length) return <ModelPicker meta={s} value={String(current[s.key] ?? s.default)} />
           if (s.enum) {
             return (
               <Field label={title} description={desc}>
@@ -367,6 +414,9 @@ export default function Panel() {
           {tr('panel.settingsLine2', { stall: s.stallMinutes, worker: s.worker })}
         </Text>
       </Stack>
+      {s.problems.map((p) => (
+        <Callout tone="warning">{tr('set.problem', { title: tr(`set.${p.key}.title`), detail: p.detail })}</Callout>
+      ))}
       {!view.enabled ? (
         <Callout tone="warning" title={tr('panel.paused.title')}>
           {tr('panel.paused.body')}

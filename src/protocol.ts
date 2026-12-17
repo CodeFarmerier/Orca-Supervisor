@@ -1,5 +1,5 @@
 // The panel <-> worker contract, declared once: src/panel.tsx and src/worker.ts both read it.
-export {}
+import type { ModelOption } from './models'
 
 /** `name`/`detail` are English; `id`/`key`/`args` (when present) are shown in Muyu's language. */
 export type CheckView = {
@@ -48,6 +48,8 @@ export type SupervisorView = {
     worker: string
     /** Empty: the chat that starts the workers supervises them. */
     supervisor: string
+    /** Role settings that named nothing Muyu can start (`detail` is English). */
+    problems: { key: string; detail: string }[]
   }
   jobs: JobView[]
   lessons: LessonView[]
@@ -72,6 +74,8 @@ declare module 'orca' {
   interface PluginRequests {
     /** Everything the panel shows. */
     'supervisor.state': { output: SupervisorView }
+    /** Muyu's model catalog: the choices for "who does the work" and "who supervises". */
+    'supervisor.models': { output: ModelOption[] }
     /** Stop tracking one feature (the worker keeps running). */
     'supervisor.forget': { input: { id: string }; output: boolean }
     /** Muyu's UI locale, which only panels can read; the worker uses it for the status bar etc. */

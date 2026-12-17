@@ -10,18 +10,14 @@ export type SettingMeta = {
   /** Allowed values; option labels are `set.<key>.opt.<value>` (or `opt.default` for ''). */
   enum?: string[]
   placeholder?: string
+  /** A model, optionally followed by an effort; the panel offers Muyu's model catalog as a dropdown. */
+  models?: boolean
 }
-
-const efforts = ['', 'low', 'medium', 'high', 'xhigh', 'max']
 
 export const SETTINGS: SettingMeta[] = [
   { key: 'enabled', type: 'boolean', default: true },
-  { key: 'workerAgent', type: 'string', default: 'dsh', placeholder: 'dsh' },
-  { key: 'workerModel', type: 'string', default: '', placeholder: 'gpt-6.2-astra' },
-  { key: 'workerEffort', type: 'string', default: '', enum: efforts },
-  { key: 'supervisorAgent', type: 'string', default: '', placeholder: 'codex' },
-  { key: 'supervisorModel', type: 'string', default: '', placeholder: 'gpt-6.2-astra' },
-  { key: 'supervisorEffort', type: 'string', default: '', enum: efforts },
+  { key: 'worker', type: 'string', default: '', placeholder: 'dsh', models: true },
+  { key: 'supervisor', type: 'string', default: '', placeholder: 'gpt-6.2-astra high', models: true },
   { key: 'reviewIntervalSeconds', type: 'integer', default: 60, minimum: 15, maximum: 3600 },
   { key: 'maxRounds', type: 'integer', default: 3, minimum: 1, maximum: 10 },
   { key: 'stallMinutes', type: 'integer', default: 10, minimum: 1, maximum: 240 },
