@@ -1,4 +1,5 @@
 // A failing check the coordinator has already seen must not mail a review on every file change.
+// The job has no `earlyFrom`, like a job from before the direction check: it counts as already done.
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
@@ -8,7 +9,7 @@ import { test } from 'node:test'
 import { capture } from '../src/evidence'
 import { failingOf, Supervisor } from '../src/supervisor'
 
-test('a known failure waits for the interval; a new one is mailed at once', async () => {
+test('after the direction check a known failure stays quiet; a new one is mailed at once', async () => {
   const root = mkdtempSync(join(tmpdir(), 'sup-gate-'))
   try {
     const git = (...args: string[]) => execFileSync('git', ['-C', root, '-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { stdio: 'pipe' })

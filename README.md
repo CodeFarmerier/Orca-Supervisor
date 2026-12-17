@@ -54,8 +54,10 @@ The coordinator steers supervision with lines in the worker's task spec:
 1. **Discovery.** Every live orchestration worker on this machine is supervised from its first status
    event. The baseline is the worktree state at that moment, so earlier uncommitted changes are not
    blamed on the worker. Lessons recorded for the project are sent to the new worker straight away.
-2. **Progress review** (worker running): sent when the changes differ from the last review, at most once
-   per interval and not while a review is unanswered. A failing check is reported at once.
+2. **Progress review** (worker running): one direction check, a few minutes after the worker starts
+   (setting *Minutes before the direction check*, default 3) and once it has changed files; again after a
+   REPLAN. After that the worker is left alone until delivery, except that a newly failing check (scope,
+   HEAD, conflicts) is reported at once. *Review now* in the panel sends one any time.
 3. **Delivery review** (worker settled): runs the task's `Check:` commands first (outside the review
    queue), then sends the evidence: checks, the worker's own `filesModified` against Git, and the diff
    since the previous review (files cut off by the size limit follow in the next one).
@@ -63,6 +65,8 @@ The coordinator steers supervision with lines in the worker's task spec:
    - the task's `Scope` overlaps another live task in the same project;
    - the worker changed nothing for the stall time, keeps returning to an earlier state (a loop),
      waits on a prompt only a human can answer, or vanished without reporting.
+   - every 5th mid-work FIX: the worker may not be converging, so the coordinator is asked to consider a
+     REPLAN with clearer requirements or a TAKEOVER (nothing is done automatically).
 5. **Ownership and overlap checks** on every review: files owned by another live task's `Scope`, or also
    changed by a parallel task in another worktree.
 6. **Verdicts.** The coordinator replies to the mail; the first word is the verdict (Chinese aliases in
@@ -101,7 +105,7 @@ plugin links it to the same feature and keeps counting.
   runs. Pressing it shows a summary. Palette: *Show status*, *Pause or resume*.
 - **Desktop notifications**: a worker waiting on a human, BLOCKED, a review unanswered for a long time, a
   takeover.
-- **Settings → Muyu Supervisor**: on/off, who does the work, who supervises, review interval, correction
+- **Settings → Muyu Supervisor**: on/off, who does the work, who supervises, direction-check delay, correction
   rounds, stall minutes, check timeout, notifications.
 
 ## Choosing a model

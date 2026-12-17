@@ -410,7 +410,7 @@ export default function Panel() {
       </Row>
       <Stack gap="none">
         <Text size="xs" muted>
-          {tr('panel.summary', { interval: s.reviewIntervalSeconds, rounds: s.maxRounds, supervisor: s.supervisor || tr('panel.thisChat') })}
+          {tr('panel.summary', { early: s.earlyReviewMinutes, rounds: s.maxRounds, supervisor: s.supervisor || tr('panel.thisChat') })}
         </Text>
         <Text size="xs" muted>
           {tr('panel.settingsLine2', { stall: s.stallMinutes, worker: s.worker })}

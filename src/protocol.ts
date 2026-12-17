@@ -43,7 +43,8 @@ export type SupervisorView = {
   enabled: boolean
   handle: string | null
   settings: {
-    reviewIntervalSeconds: number
+    /** Minutes after a worker starts before its one mid-work direction check. */
+    earlyReviewMinutes: number
     maxRounds: number
     stallMinutes: number
     /** `dsh` or `codex · gpt-6.2-astra · high`: who the coordinator starts as a worker. */
@@ -87,7 +88,7 @@ declare module 'orca' {
     'supervisor.metrics.reset': { output: boolean }
     /** Forget one lesson. */
     'supervisor.lessons.delete': { input: { id: string }; output: boolean }
-    /** Send a progress review now, ignoring the interval and any unanswered review. */
+    /** Send a progress review now, even after the direction check and with a review unanswered. */
     'supervisor.reviewNow': { input: { id: string }; output: boolean }
   }
   interface PluginPanelEvents {

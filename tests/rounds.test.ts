@@ -34,8 +34,8 @@ test('mid-work FIX steers, delivery FIX uses rounds, the last one calls the take
     assert.equal(job.rounds, n)
     assert.equal(job.phase, 'working')
   }
-  assert.deepEqual(mailed, [])
+  assert.deepEqual(mailed, ['alert'], 'the 5th mid-work FIX asks whether the worker is converging')
   await s.verdict(job, review('delivery'), 'FIX: still wrong')
   assert.equal(job.phase, 'takeover')
-  assert.deepEqual(mailed, ['takeover'])
+  assert.deepEqual(mailed, ['alert', 'takeover'])
 })

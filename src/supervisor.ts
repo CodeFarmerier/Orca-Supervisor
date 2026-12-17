@@ -22,7 +22,8 @@ import { due, newWatch, observe, type AlertKind, type Watch } from './watchdog'
 // Settings (Muyu Settings → Muyu Supervisor) overwrite the user-facing values on start and on change.
 export const config = {
   enabled: true,
-  minReviewIntervalMs: 60_000,
+  /** The one mid-work direction check is due this long after the worker starts (or after a REPLAN). */
+  earlyReviewMs: 3 * 60_000,
   maxRounds: 3,
   stallMs: 10 * 60_000,
   /** Who the coordinator starts as a worker; written to `workerFlagsFile` for its dispatch command. */
@@ -36,7 +37,9 @@ export const config = {
   tickMs: 20_000,
   inboxPollMs: 5_000,
   pendingTimeoutMs: 10 * 60_000,
-  maxRuns: 20
+  maxRuns: 20,
+  /** Every this many mid-work FIX replies, ask the coordinator whether the worker is converging. */
+  steerAlertEvery: 5
 }
 
 type Phase = 'working' | 'review' | 'passed' | 'takeover' | 'closed'
@@ -92,8 +95,10 @@ export type Job = {
   staleNotified?: number
   /** FIX replies to progress reviews and alerts: steering mid-work, which uses no round. */
   steers?: number
-  /** The failing checks in the last review mail; only a new failure skips the review interval. */
+  /** The failing checks in the last review mail; only a new failure is mailed mid-work. */
   failingSent?: string[]
+  /** When the early direction check started counting; null once it went out (absent on older jobs: done). */
+  earlyFrom?: number | null
 }
 /** `optOut`: terminals of workers started with `Supervise: off`; their follow-up dispatches stay unsupervised. */
 type State = { handle: string | null; jobs: Job[]; optOut?: string[] }
@@ -212,7 +217,7 @@ export class Supervisor {
     }
     const num = (key: string) => (typeof s[key] === 'number' ? (s[key] as number) : Number.NaN)
     config.enabled = s.enabled !== false
-    if (num('reviewIntervalSeconds') >= 15) config.minReviewIntervalMs = num('reviewIntervalSeconds') * 1000
+    if (num('earlyReviewMinutes') >= 1) config.earlyReviewMs = num('earlyReviewMinutes') * 60_000
     if (num('maxRounds') >= 1) config.maxRounds = Math.floor(num('maxRounds'))
     if (num('stallMinutes') >= 1) config.stallMs = num('stallMinutes') * 60_000
     const options = await this.models()
@@ -287,7 +292,7 @@ export class Supervisor {
         enabled: config.enabled,
         handle: this.state.handle,
         settings: {
-          reviewIntervalSeconds: Math.round(config.minReviewIntervalMs / 1000),
+          earlyReviewMinutes: Math.round(config.earlyReviewMs / 60_000),
           maxRounds: config.maxRounds,
           stallMinutes: Math.round(config.stallMs / 60_000),
           worker: labelOf(config.worker),
@@ -642,6 +647,7 @@ export class Supervisor {
       checkCmds: spec.checks,
       baseline,
       startedAt: Date.now(),
+      earlyFrom: Date.now(),
       phase: 'working',
       rounds: 0,
       seq: 0,
@@ -767,15 +773,19 @@ export class Supervisor {
       job.lastFingerprint = ev.fingerprint
       return
     }
+    const force = job.forceReview
     job.forceReview = false
-    // A new failure is mailed at once; one the coordinator has already seen waits like any change.
-    if (failingOf(ev.checks).every((f) => job.failingSent?.includes(f))) {
+    // Mid-work the coordinator hears once early, to check the direction, and then only of a new failing
+    // check (and the watchdog's alerts) until delivery. "Review now" sends regardless.
+    if (!force && failingOf(ev.checks).every((f) => job.failingSent?.includes(f))) {
+      if (job.earlyFrom == null) return
       if (job.pending && Date.now() - job.pending.sentAt < config.pendingTimeoutMs) return
-      const wait = job.lastReportAt + config.minReviewIntervalMs - Date.now()
+      const wait = job.earlyFrom + config.earlyReviewMs - Date.now()
       if (wait > 0) return this.schedule(job.root, wait)
     }
     ev = await this.evidence(job)
     ev.checks.push(...this.crossChecks(job, ev))
+    job.earlyFrom = null
     await this.mail(job, 'progress', ev)
   }
 
@@ -851,7 +861,7 @@ export class Supervisor {
     return check('report', 'warn', unreported.length && untouched.length ? 'report.both' : unreported.length ? 'report.unreported' : 'report.untouched', args)
   }
 
-  private async mail(job: Job, kind: Kind, ev: Evidence | null, workerState = '', alert?: { kinds: (AlertKind | 'overlap')[]; detail?: string }): Promise<void> {
+  private async mail(job: Job, kind: Kind, ev: Evidence | null, workerState = '', alert?: { kinds: (AlertKind | 'overlap' | 'steers')[]; detail?: string }): Promise<void> {
     const handle = await this.ensureHandle(job.root)
     const seq = ++job.seq
     const tag = `[sup ${job.id}#${seq}]`
@@ -908,6 +918,7 @@ export class Supervisor {
         loop: 'The worktree keeps returning to an earlier state: the worker appears to be undoing and redoing the same change. Read its output and give it a concrete direction, or stop it.',
         human: `The worker is waiting on a prompt only a human can answer (an approval or a question in its session). Tell the user, or answer it if it is within the task's authority.`,
         gone: `The worker is no longer live but has not reported. Check muyu orchestration worker-show --dispatch ${job.dispatchId}; retry it or take over.`,
+        steers: `You have sent this worker ${job.steers ?? 0} corrections mid-work (FIX on progress reviews and alerts); it may not be converging. If the task is unclear, send clearer requirements and reply REPLAN: <what changed>; if the worker cannot do it, reply TAKEOVER. Otherwise reply OK and let it reach delivery.`,
         overlap: `This task's Scope overlaps another live task in the same project: ${alert?.detail ?? ''}. Parallel edits to the same files will conflict at integration. Narrow one of the scopes (send the worker a correction), or let them run in sequence.`
       }
       lines.push('', ...(alert?.kinds ?? []).map((k) => '- ' + said[k]))
@@ -939,6 +950,7 @@ export class Supervisor {
     if (kind === 'progress') {
       lines.push(
         'The worker is still running. Review direction and clear mistakes only, against the original task.',
+        'This is the one mid-work review: after it you hear again at delivery, or earlier only if a check newly fails or the worker stalls or loops.',
         '- On track → reply OK',
         `- Off track → send it fixes now (it gets them mid-task): ${send}`,
         '  then reply FIX: <one-line summary>   (steering mid-work uses no round; only fixes after delivery do)',
@@ -1037,6 +1049,7 @@ export class Supervisor {
           bump(this.ledger, job.agent, { steers: 1 })
           job.lastFingerprint = null
           this.note(job, 'log.steer', { detail })
+          if (job.steers % config.steerAlertEvery === 0) await this.mail(job, 'alert', null, '', { kinds: ['steers'] })
           return
         }
         if (job.rounds >= config.maxRounds) return toTakeover()
@@ -1055,6 +1068,8 @@ export class Supervisor {
         }
         job.phase = 'working'
         job.lastFingerprint = null
+        // The corrected task gets its own direction check.
+        job.earlyFrom = Date.now()
         bump(this.ledger, job.agent, { replans: 1 })
         this.watch(job)
         this.note(job, 'log.replan', { detail })

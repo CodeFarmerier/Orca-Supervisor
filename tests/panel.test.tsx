@@ -5,7 +5,7 @@ import * as panel from '../src/panel'
 const view = {
   enabled: true,
   handle: null,
-  settings: { reviewIntervalSeconds: 60, maxRounds: 3, stallMinutes: 10, worker: 'codex · gpt-6.2-astra · high', supervisor: '', problems: [] },
+  settings: { earlyReviewMinutes: 3, maxRounds: 3, stallMinutes: 10, worker: 'codex · gpt-6.2-astra · high', supervisor: '', problems: [] },
   jobs: [],
   lessons: [],
   stats: []

@@ -18,7 +18,7 @@ export const SETTINGS: SettingMeta[] = [
   { key: 'enabled', type: 'boolean', default: true },
   { key: 'worker', type: 'string', default: '', placeholder: 'dsh', models: true },
   { key: 'supervisor', type: 'string', default: '', placeholder: 'gpt-6.2-astra high', models: true },
-  { key: 'reviewIntervalSeconds', type: 'integer', default: 60, minimum: 15, maximum: 3600 },
+  { key: 'earlyReviewMinutes', type: 'integer', default: 3, minimum: 1, maximum: 60 },
   { key: 'maxRounds', type: 'integer', default: 3, minimum: 1, maximum: 10 },
   { key: 'stallMinutes', type: 'integer', default: 10, minimum: 1, maximum: 240 },
   { key: 'checkTimeoutMinutes', type: 'integer', default: 10, minimum: 1, maximum: 120 },
