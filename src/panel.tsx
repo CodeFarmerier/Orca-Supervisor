@@ -29,7 +29,7 @@ import {
   type PanelContext,
   type Tone
 } from 'orca'
-import { langOf, t, type Args } from './i18n'
+import { known, langOf, t, type Args } from './i18n'
 import type { CheckView, JobView, LessonView, StatsView, SupervisorView } from './protocol'
 import { optionKey, SETTINGS } from './settings-meta'
 
@@ -112,7 +112,7 @@ const isActive = (j: JobView) => j.phase === 'working' || j.phase === 'review' |
 // Entries recorded before translations existed carry only English text.
 const checkLabel = (c: CheckView) => (c.id ? tr('check.' + c.id) : c.name)
 const checkDetail = (c: CheckView) => (c.key ? tr(c.key, c.args) : c.detail)
-const logText = (e: JobView['log'][number]) => (e.key ? tr(e.key, e.args) : e.text)
+const logText = (e: JobView['log'][number]) => (e.key && known(e.key) ? tr(e.key, e.args) : e.text)
 const pct = (n: number, d: number) => (d ? `${Math.round((n / d) * 100)}%` : '–')
 const minutes = (ms: number) => (ms >= 60_000 ? `${Math.round(ms / 60_000)} min` : `${Math.round(ms / 1000)} s`)
 
@@ -131,15 +131,9 @@ function ActiveJob({ job, maxRounds }: { job: JobView; maxRounds: number }) {
           <Badge tone={job.rounds >= maxRounds ? 'danger' : job.rounds ? 'warning' : 'neutral'}>
             {tr('badge.rounds', { n: job.rounds, max: maxRounds })}
           </Badge>
-          {job.escalations ? <Badge tone="warning">{tr('badge.escalated', { n: job.escalations })}</Badge> : null}
           {job.blocked ? <Badge tone="danger">{tr('badge.blocked', { detail: job.blocked })}</Badge> : null}
           {job.humanWait ? <Badge tone="danger">{tr('badge.humanWait')}</Badge> : null}
           {job.gating ? <Badge tone="accent">{tr('badge.gating')}</Badge> : job.checkCmds.length ? <Badge>{tr('badge.checks', { n: job.checkCmds.length })}</Badge> : null}
-          {job.cross ? (
-            <Badge tone={job.cross.edited ? 'danger' : job.cross.done ? 'success' : 'accent'}>
-              {tr(job.cross.edited ? 'badge.crossEdited' : job.cross.done ? 'badge.crossDone' : 'badge.cross')}
-            </Badge>
-          ) : null}
           {job.dispatchCount > 1 ? <Badge>{tr('badge.dispatches', { n: job.dispatchCount })}</Badge> : null}
           {job.scope.includes('.') ? null : <Badge>{tr('badge.scope', { scope: job.scope.join(', ') })}</Badge>}
         </Row>
@@ -261,7 +255,6 @@ function Metrics({ stats }: { stats: StatsView[] }) {
                 { label: tr('metric.finished'), value: s.finished },
                 { label: tr('metric.firstPass'), value: pct(s.firstPass, s.finished), tone: s.finished && s.firstPass / s.finished >= 0.7 ? 'success' : 'warning' },
                 { label: tr('metric.rounds'), value: s.rounds },
-                { label: tr('metric.escalations'), value: s.escalations },
                 { label: tr('metric.takeovers'), value: s.takeovers, tone: s.takeovers ? 'danger' : 'neutral' },
                 { label: tr('metric.replans'), value: s.replans },
                 { label: tr('metric.mismatches'), value: s.mismatches, tone: s.mismatches ? 'warning' : 'neutral' },
@@ -371,13 +364,7 @@ export default function Panel() {
           {tr('panel.summary', { interval: s.reviewIntervalSeconds, rounds: s.maxRounds, agents: s.agents || tr('panel.agentsAll') })}
         </Text>
         <Text size="xs" muted>
-          {tr('panel.settingsLine2', {
-            stall: s.stallMinutes,
-            agent: s.escalateAgent && s.escalateAfterRounds ? s.escalateAgent : tr('escalate.off'),
-            after: s.escalateAfterRounds,
-            cross: tr('cross.' + s.crossReview),
-            reviewer: s.crossReviewAgent || '–'
-          })}
+          {tr('panel.settingsLine2', { stall: s.stallMinutes, worker: s.worker })}
         </Text>
       </Stack>
       {!view.enabled ? (

@@ -16,18 +16,13 @@ const efforts = ['', 'low', 'medium', 'high', 'xhigh', 'max']
 
 export const SETTINGS: SettingMeta[] = [
   { key: 'enabled', type: 'boolean', default: true },
+  { key: 'workerAgent', type: 'string', default: 'dsh', placeholder: 'dsh' },
+  { key: 'workerModel', type: 'string', default: '', placeholder: 'gpt-6.2-astra' },
+  { key: 'workerEffort', type: 'string', default: '', enum: efforts },
   { key: 'reviewIntervalSeconds', type: 'integer', default: 60, minimum: 15, maximum: 3600 },
   { key: 'maxRounds', type: 'integer', default: 3, minimum: 1, maximum: 10 },
   { key: 'agents', type: 'string', default: '', placeholder: 'dsh' },
   { key: 'stallMinutes', type: 'integer', default: 10, minimum: 1, maximum: 240 },
-  { key: 'escalateAgent', type: 'string', default: 'codex', placeholder: 'codex' },
-  { key: 'escalateModel', type: 'string', default: 'gpt-6.2-astra', placeholder: 'gpt-6.2-astra' },
-  { key: 'escalateEffort', type: 'string', default: 'high', enum: efforts },
-  { key: 'escalateAfterRounds', type: 'integer', default: 2, minimum: 0, maximum: 10 },
-  { key: 'crossReview', type: 'string', default: 'marked', enum: ['marked', 'always', 'off'] },
-  { key: 'crossReviewAgent', type: 'string', default: 'codex', placeholder: 'codex' },
-  { key: 'crossReviewModel', type: 'string', default: 'gpt-6.2-astra', placeholder: 'gpt-6.2-astra' },
-  { key: 'crossReviewEffort', type: 'string', default: 'high', enum: efforts },
   { key: 'checkTimeoutMinutes', type: 'integer', default: 10, minimum: 1, maximum: 120 },
   { key: 'notifications', type: 'boolean', default: true }
 ]

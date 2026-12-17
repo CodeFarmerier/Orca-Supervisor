@@ -1,8 +1,9 @@
 # Muyu Supervisor
 
-Lets a stronger coordinator model supervise cheaper worker models in Muyu: while a worker runs, the
-plugin checks its Git changes and asks the coordinator to review; it counts correction rounds and,
-after three failed rounds, tells the coordinator to take the feature over.
+Lets the chat you are talking to (the coordinator) supervise the cheaper workers it starts in Muyu:
+while a worker runs, the plugin checks its Git changes and asks that chat to review; it counts
+correction rounds and, after three failed rounds, tells the chat to take the feature over itself.
+Which agent and model do the work is a setting.
 
 It builds on Muyu's own orchestration (`muyu orchestration worker-start`, mail, `worker_done`). It does
 not call any model itself: all reviewing is done by the coordinator chat, all coding by workers.
@@ -34,7 +35,7 @@ coordinator chat ── worker-start ──► worker (e.g. dsh / DeepSeek)
       │          plugin: status events + file watch → git status/diff → checks, watchdog
       └── review / attention mail ───────┘   (to run:<id>)
 coordinator ── fixes (orchestration send --to dispatch:<id>) ──► worker (lands mid-task)
-coordinator ── verdict reply (OK / PASS / FIX / ESCALATE / REPLAN / …) ──► plugin → rounds, lessons, metrics
+coordinator ── verdict reply (OK / PASS / FIX / REPLAN / TAKEOVER / …) ──► plugin → rounds, lessons, metrics
 ```
 
 ### Task spec lines
@@ -45,7 +46,6 @@ The coordinator steers supervision with lines in the worker's task spec:
 |---|---|
 | `Scope: a.js, src/b` | Files and folders the worker may change. Enables the scope, ownership and overlap checks. |
 | `Check: <command>` | Run in the worktree when the worker finishes (repeatable). Pass/fail and the failing output go into the delivery review, so the coordinator does not rerun them. |
-| `Review: cross` | Ask for an independent second reviewer from another model family before PASS. |
 | `Supervise: off` | Do not supervise this task. |
 
 ### Reviews and alerts
@@ -61,8 +61,7 @@ The coordinator steers supervision with lines in the worker's task spec:
 4. **Attention mail** (does not use a round):
    - the task's `Scope` overlaps another live task in the same project;
    - the worker changed nothing for the stall time, keeps returning to an earlier state (a loop),
-     waits on a prompt only a human can answer, or vanished without reporting;
-   - the second reviewer changed files although told only to read.
+     waits on a prompt only a human can answer, or vanished without reporting.
 5. **Ownership and overlap checks** on every review: files owned by another live task's `Scope`, or also
    changed by a parallel task in another worktree.
 6. **Verdicts.** The coordinator replies to the mail; the first word is the verdict (Chinese aliases in
@@ -73,22 +72,16 @@ The coordinator steers supervision with lines in the worker's task spec:
    | `OK` (继续) | on track / alert handled |
    | `PASS` (通过) | delivery accepted; the feature is closed |
    | `FIX: …` (修复) | fixes sent to the worker; uses one correction round |
-   | `ESCALATE: …` (升级) | handed to a stronger worker in the same worktree; uses one round |
    | `REPLAN: …` (重新规划) | the task spec was wrong and has been corrected; no round. A `Scope:` line in the reply replaces the scope. |
    | `TAKEOVER` (接管) | the coordinator finishes the feature itself; `DONE` (完成) when finished |
    | `BLOCKED: …` (受阻) | needs the user; desktop notification |
 
    A line `LESSON: <general rule>` (教训/经验) in any reply is stored as a lesson for the project.
-7. **Rounds and escalation.** The first attempt is free. After `escalateAfterRounds` rounds the delivery
-   review offers a hand-off to the stronger worker (default `codex`) with a ready-made spec file that
-   carries the original task and the feedback so far; its `Escalation of: <id>` line links the new worker
-   to the same feature. After the last round only TAKEOVER is offered.
-8. **Second review.** For `Review: cross` tasks (or every task, per settings) the delivery review gives
-   the command to start a read-only reviewer with a prepared spec (`Second review for: <id>`,
-   `Supervise: off`). The plugin links it, does not supervise it, and checks it changed nothing.
-9. **Lessons and metrics.** Lessons are kept per project (also detected automatically, such as workers
+7. **Rounds and takeover.** The first attempt is free; each FIX uses a round. After the last round
+   only TAKEOVER is offered: the coordinator stops the worker and finishes the feature itself.
+8. **Lessons and metrics.** Lessons are kept per project (also detected automatically, such as workers
    under-reporting changed files) and sent to every new worker. Metrics per worker agent: finished,
-   first-pass rate, correction rounds caused, escalations, takeovers, replans, report mismatches, stall
+   first-pass rate, correction rounds caused, takeovers, replans, report mismatches, stall
    alerts, check failures, average time.
 
 The coordinator must send fixes and start workers itself: Muyu only lets the Run's coordinator reopen a
@@ -99,15 +92,30 @@ plugin links it to the same feature and keeps counting.
 
 - **Supervisor panel**: features grouped into *Needs you* (BLOCKED, a worker waiting on a human, a review
   unanswered for 10 minutes), *Waiting for the coordinator* and *Working*, each with phase, rounds,
-  escalations, scope, checks, `Check:` results, second-review state and history; **Review now** and
+  scope, checks, `Check:` results and history; **Review now** and
   **Stop tracking**. Then finished features, lessons (with delete) and metrics (with reset).
 - **Status bar**: `Supervising N`; amber while a review waits, red when something needs you or a takeover
   runs. Pressing it shows a summary. Palette: *Show status*, *Pause or resume*.
 - **Desktop notifications**: a worker waiting on a human, BLOCKED, a review unanswered for a long time, a
   takeover.
-- **Settings → Muyu Supervisor**: on/off, review interval, correction rounds, agents to supervise, stall
-  minutes, escalation agent/model/effort/after-rounds, second reviewer (marked / always / off) with its agent/model/effort (both default to codex · gpt-6.2-astra · high),
-  check timeout, notifications.
+- **Settings → Muyu Supervisor**: on/off, worker agent/model/effort, review interval, correction
+  rounds, agents to supervise, stall minutes, check timeout, notifications.
+
+## Choosing the worker
+
+The plugin does not start workers; the coordinator does. So that the setting decides who does the work,
+the plugin writes the chosen flags to `~/.muyu-supervisor/worker-flags` whenever settings load or change,
+for example `--agent dsh` (the default) or `--agent codex --model gpt-6.2-astra --effort high`. The
+coordinator's instructions dispatch with:
+
+```sh
+muyu orchestration worker-start $(cat ~/.muyu-supervisor/worker-flags 2>/dev/null || echo --agent dsh) \
+  --worktree new-child --name <name> --setup skip --task-title "<title>" --spec "<spec>"
+```
+
+`--model` and `--effort` only apply to agents that accept them (Claude, Codex, Cursor and others);
+`dsh` always uses its own DeepSeek configuration. Values may only contain letters, digits and
+`. _ : @ / + -`; anything else is ignored and logged.
 
 ## Language
 

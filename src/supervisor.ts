@@ -1,11 +1,11 @@
 // Watches Muyu orchestration workers, checks their Git changes while they work, and mails the
 // coordinator (the Run's owner) for a review. The coordinator steers the worker itself and replies
-// to the supervisor with a verdict; the supervisor counts correction rounds, suggests a stronger
-// worker, calls a takeover, raises stall alerts, runs the task's checks, keeps lessons and metrics.
+// to the supervisor with a verdict; the supervisor counts correction rounds, calls a takeover by the
+// coordinator, raises stall alerts, runs the task's checks, keeps lessons and metrics.
 import type { OrcaWorkerApi } from 'orca/worker'
 import { writeFile, mkdir } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
-import { basename, join } from 'node:path'
+import { homedir, tmpdir } from 'node:os'
+import { basename, dirname, join } from 'node:path'
 import { muyu } from './cli'
 import {
   capture, changedBetween, check, dropCopies, inspect, saveCopies, watchRoot,
@@ -25,14 +25,10 @@ export const config = {
   maxRounds: 3,
   agents: [] as string[],
   stallMs: 10 * 60_000,
-  escalateAgent: 'codex',
-  escalateModel: 'gpt-6.2-astra',
-  escalateEffort: 'high',
-  escalateAfterRounds: 2,
-  crossReview: 'marked' as 'off' | 'marked' | 'always',
-  crossReviewAgent: 'codex',
-  crossReviewModel: 'gpt-6.2-astra',
-  crossReviewEffort: 'high',
+  /** Who the coordinator starts as a worker; written to `workerFlagsFile` for its dispatch command. */
+  workerAgent: 'dsh',
+  workerModel: '',
+  workerEffort: '',
   notifications: true,
   checkTimeoutMs: 10 * 60_000,
   tickMs: 20_000,
@@ -58,21 +54,13 @@ export type Job = {
   repo: string
   root: string
   scope: string[]
-  /** The original task spec (bounded), for escalation and second-review specs. */
+  /** The original task spec (bounded). */
   spec: string
   checkCmds: string[]
-  crossReview: boolean
   baseline: Baseline
   startedAt: number
   phase: Phase
   rounds: number
-  escalations: number
-  /** The coordinator replied ESCALATE: the next worker started in this worktree continues the job. */
-  escalating?: boolean
-  /** The worker agent before the last escalation: rounds and the escalation count against it. */
-  prevAgent?: string
-  /** An `Escalation of:` worker was linked before the coordinator's ESCALATE reply arrived. */
-  escalationAttached?: boolean
   seq: number
   lastReportAt: number
   lastFingerprint: string | null
@@ -95,7 +83,6 @@ export type Job = {
   blocked?: string
   gating?: boolean
   gate?: GateResult[]
-  cross?: { dispatchId: string; fingerprint: string; done?: boolean; edited?: boolean }
   overlapWarned?: string[]
   /** "Review now" from the panel: send even if nothing changed since the last review. */
   forceReview?: boolean
@@ -122,8 +109,13 @@ const rootOf = (workspace: string) => workspace.slice(workspace.indexOf('::') + 
 const repoOf = (workspace: string) => (workspace.includes('::') ? workspace.slice(0, workspace.indexOf('::')) : workspace)
 const scratch = (...parts: string[]) => join(tmpdir(), 'muyu-supervisor', ...parts)
 const copiesOf = (job: Job) => scratch(job.id)
-/** ` --model m --effort e` for worker-start; Muyu accepts --effort only together with --model. */
-const modelFlags = (model: string, effort: string) => (model ? ` --model ${model}` + (effort ? ` --effort ${effort}` : '') : '')
+/** The coordinator's dispatch command reads its `--agent/--model/--effort` flags from this file. */
+export const workerFlagsFile = join(homedir(), '.muyu-supervisor', 'worker-flags')
+/** Read with `$(cat …)` in a shell command: only plain id characters may get in. */
+const safeId = (value: string) => /^[A-Za-z0-9._:@/+-]*$/.test(value)
+/** `--agent a --model m --effort e`; Muyu accepts --effort only together with --model. */
+export const workerFlags = (agent: string, model: string, effort: string) =>
+  `--agent ${agent || 'dsh'}` + (model ? ` --model ${model}` + (effort ? ` --effort ${effort}` : '') : '')
 /** `codex · gpt-6.2-astra · high` for the panel. */
 const workerLabel = (agent: string, model: string, effort: string) => [agent, model, model && effort].filter(Boolean).join(' · ')
 const icon: Record<Check['status'], string> = { pass: '✓', fail: '✗', warn: '!', info: 'i' }
@@ -184,8 +176,6 @@ export class Supervisor {
     job.repo ??= repoOf(job.workspace)
     job.spec ??= ''
     job.checkCmds ??= []
-    job.crossReview ??= false
-    job.escalations ??= 0
     // A check run cannot survive a restart: run it again.
     if (job.gating) {
       job.gating = false
@@ -201,7 +191,7 @@ export class Supervisor {
     } catch (error: any) {
       // e.g. a dev reload before `settings:own` is approved: run with the defaults.
       this.orca.log(`settings unavailable, using defaults: ${error?.message ?? error}`)
-      return
+      return this.writeWorkerFlags()
     }
     const num = (key: string) => (typeof s[key] === 'number' ? (s[key] as number) : Number.NaN)
     config.enabled = s.enabled !== false
@@ -209,16 +199,28 @@ export class Supervisor {
     if (num('maxRounds') >= 1) config.maxRounds = Math.floor(num('maxRounds'))
     config.agents = String(s.agents ?? '').split(/[,\s]+/).map((a) => a.trim()).filter(Boolean)
     if (num('stallMinutes') >= 1) config.stallMs = num('stallMinutes') * 60_000
-    if (typeof s.escalateAgent === 'string') config.escalateAgent = s.escalateAgent.trim()
-    if (typeof s.escalateModel === 'string') config.escalateModel = s.escalateModel.trim()
-    if (typeof s.escalateEffort === 'string') config.escalateEffort = s.escalateEffort.trim()
-    if (typeof s.crossReviewModel === 'string') config.crossReviewModel = s.crossReviewModel.trim()
-    if (typeof s.crossReviewEffort === 'string') config.crossReviewEffort = s.crossReviewEffort.trim()
-    if (num('escalateAfterRounds') >= 0) config.escalateAfterRounds = Math.floor(num('escalateAfterRounds'))
-    if (s.crossReview === 'off' || s.crossReview === 'marked' || s.crossReview === 'always') config.crossReview = s.crossReview
-    if (typeof s.crossReviewAgent === 'string') config.crossReviewAgent = s.crossReviewAgent.trim()
+    const id = (key: string, fallback: string) => {
+      const value = typeof s[key] === 'string' ? (s[key] as string).trim() : fallback
+      if (safeId(value)) return value
+      this.orca.log(`setting ${key} ignored: "${value}" may only contain letters, digits and . _ : @ / + -`)
+      return fallback
+    }
+    config.workerAgent = id('workerAgent', 'dsh') || 'dsh'
+    config.workerModel = id('workerModel', '')
+    config.workerEffort = id('workerEffort', '')
     config.notifications = s.notifications !== false
     if (num('checkTimeoutMinutes') >= 1) config.checkTimeoutMs = num('checkTimeoutMinutes') * 60_000
+    await this.writeWorkerFlags()
+  }
+
+  /** Publish the worker choice for the coordinator's `worker-start $(cat ~/.muyu-supervisor/worker-flags)`. */
+  private async writeWorkerFlags(): Promise<void> {
+    try {
+      await mkdir(dirname(workerFlagsFile), { recursive: true })
+      await writeFile(workerFlagsFile, workerFlags(config.workerAgent, config.workerModel, config.workerEffort) + '\n')
+    } catch (error: any) {
+      this.orca.log(`worker flags not written: ${error?.message ?? error}`)
+    }
   }
 
   // ---- what the panel, status bar and commands show ----
@@ -238,7 +240,6 @@ export class Supervisor {
       scope: job.scope,
       phase: job.phase,
       rounds: job.rounds,
-      escalations: job.escalations,
       dispatchId: job.dispatchId,
       dispatchCount: job.dispatches.length,
       startedAt: job.startedAt,
@@ -252,7 +253,6 @@ export class Supervisor {
       needsYou: this.needsYou(job),
       blocked: job.blocked ?? null,
       humanWait: !!job.humanWait,
-      cross: job.cross ? { done: !!job.cross.done, edited: !!job.cross.edited } : null,
       log: job.log.slice(-30)
     })
     const repoName = (repo: string) => basename(this.state.jobs.find((j) => j.repo === repo)?.root ?? repo)
@@ -265,10 +265,7 @@ export class Supervisor {
           maxRounds: config.maxRounds,
           agents: config.agents.join(', '),
           stallMinutes: Math.round(config.stallMs / 60_000),
-          escalateAgent: config.escalateAgent && workerLabel(config.escalateAgent, config.escalateModel, config.escalateEffort),
-          crossReviewAgent: config.crossReviewAgent && workerLabel(config.crossReviewAgent, config.crossReviewModel, config.crossReviewEffort),
-          escalateAfterRounds: config.escalateAfterRounds,
-          crossReview: config.crossReview
+          worker: workerLabel(config.workerAgent, config.workerModel, config.workerEffort)
         },
         jobs: [...this.state.jobs].reverse().map(view),
         lessons: [...this.ledger.lessons]
@@ -491,12 +488,11 @@ export class Supervisor {
     for (const row of rows.values()) {
       if (row.host && row.host !== 'local') continue
       if (this.ignored.has(row.dispatchId) || this.state.jobs.some((j) => j.dispatches.includes(row.dispatchId))) continue
-      if (this.state.jobs.some((j) => j.cross?.dispatchId === row.dispatchId)) continue
       const running = !settled.has(row.state) && row.liveness !== 'exited'
       // A follow-up dispatch reuses the worker's terminal: it continues that job.
       const parent = this.state.jobs.find((j) => j.terminal && j.terminal === row.terminal && (j.phase === 'working' || j.phase === 'review'))
       if (parent) {
-        this.attach(parent, row, 'log.followUp')
+        this.attach(parent, row)
         changed = true
         continue
       }
@@ -504,7 +500,7 @@ export class Supervisor {
       if (await this.classify(row)) changed = true
     }
     for (const job of this.state.jobs) {
-      if (job.phase === 'working' && !job.escalating) {
+      if (job.phase === 'working') {
         const row = rows.get(job.dispatchId)
         if (row && settled.has(row.state)) await this.delivery(job, row.state)
         else {
@@ -512,59 +508,31 @@ export class Supervisor {
           await this.watchdog(job, row)
         }
       }
-      if (job.cross && !job.cross.done) {
-        const row = rows.get(job.cross.dispatchId)
-        if (row && settled.has(row.state)) await this.crossDone(job)
-      }
       this.staleCheck(job)
     }
     if (changed) await this.save()
   }
 
-  /** A follow-up or escalated dispatch continues an existing job. */
-  private attach(job: Job, row: Row, key: 'log.followUp' | 'log.escalatedTo'): void {
+  /** A follow-up dispatch (on the same worker terminal) continues an existing job. */
+  private attach(job: Job, row: Row): void {
     job.dispatchId = row.dispatchId
     job.dispatches.push(row.dispatchId)
     job.taskId = row.taskId
     job.runId = row.runId
-    if (key === 'log.escalatedTo') {
-      job.prevAgent = job.agent
-      job.agent = row.agent ?? job.agent
-      job.terminal = row.terminal ?? job.terminal
-      job.escalating = false
-    }
     job.phase = 'working'
     job.lastFingerprint = null
     job.dispatchBase = job.reported ?? job.baseline.files
     job.watch = newWatch(Date.now())
-    this.note(job, key, { dispatch: row.dispatchId, agent: agentLabel(row.agent ?? '') })
+    this.note(job, 'log.followUp', { dispatch: row.dispatchId, agent: agentLabel(row.agent ?? '') })
     this.watch(job)
   }
 
-  /** A worker we have not seen: a second reviewer, an escalated worker, an opt-out, or a new job. */
+  /** A worker we have not seen: an opt-out, another agent than the ones supervised, or a new job. */
   private async classify(row: Row): Promise<boolean> {
     const root = rootOf(row.workspace!)
     if (!root.startsWith('/')) return false
     const { title, spec: text } = await this.taskSpec(row)
     const spec = parseSpec(text)
-    if (spec.reviewFor) {
-      this.ignored.add(row.dispatchId)
-      const job = this.state.jobs.find((j) => j.id === spec.reviewFor)
-      if (!job) return false
-      const ev = await inspect(job.baseline, job.scope, false)
-      job.cross = { dispatchId: row.dispatchId, fingerprint: ev.fingerprint }
-      this.note(job, 'log.crossStarted', { dispatch: row.dispatchId, agent: agentLabel(row.agent ?? '') })
-      return true
-    }
-    // The stronger worker carries `Escalation of: <id>`; without it, fall back to the worktree.
-    const escalated = spec.escalationOf
-      ? this.state.jobs.find((j) => j.id === spec.escalationOf && active(j))
-      : this.state.jobs.find((j) => j.escalating && j.root === root)
-    if (escalated) {
-      if (!escalated.escalating) escalated.escalationAttached = true
-      this.attach(escalated, row, 'log.escalatedTo')
-      return true
-    }
     if (!spec.supervise) {
       this.ignored.add(row.dispatchId)
       return false
@@ -596,12 +564,10 @@ export class Supervisor {
       scope: spec.scope,
       spec: text.slice(0, 8000),
       checkCmds: spec.checks,
-      crossReview: spec.crossReview,
       baseline,
       startedAt: Date.now(),
       phase: 'working',
       rounds: 0,
-      escalations: 0,
       seq: 0,
       lastReportAt: 0,
       lastFingerprint: null,
@@ -780,17 +746,6 @@ export class Supervisor {
     await this.mail(job, 'delivery', ev, workerState)
   }
 
-  /** The second reviewer finished: make sure it only read. */
-  private async crossDone(job: Job): Promise<void> {
-    const cross = job.cross!
-    cross.done = true
-    const ev = await inspect(job.baseline, job.scope, false)
-    cross.edited = ev.fingerprint !== cross.fingerprint
-    this.note(job, cross.edited ? 'log.crossEdited' : 'log.crossDone', { dispatch: cross.dispatchId })
-    if (cross.edited) await this.mail(job, 'alert', null, '', { kinds: ['crossEdited'], detail: cross.dispatchId })
-    else await this.save()
-  }
-
   private evidence(job: Job) {
     return inspect(job.baseline, job.scope, true, this.since(job), job.unshown ?? [])
   }
@@ -820,7 +775,7 @@ export class Supervisor {
     return check('report', 'warn', unreported.length && untouched.length ? 'report.both' : unreported.length ? 'report.unreported' : 'report.untouched', args)
   }
 
-  private async mail(job: Job, kind: Kind, ev: Evidence | null, workerState = '', alert?: { kinds: (AlertKind | 'overlap' | 'crossEdited')[]; detail?: string }): Promise<void> {
+  private async mail(job: Job, kind: Kind, ev: Evidence | null, workerState = '', alert?: { kinds: (AlertKind | 'overlap')[]; detail?: string }): Promise<void> {
     const handle = await this.ensureHandle(job.root)
     const seq = ++job.seq
     const tag = `[sup ${job.id}#${seq}]`
@@ -850,19 +805,6 @@ export class Supervisor {
     await this.save()
   }
 
-  /** Write a spec file the coordinator can hand to `worker-start --spec-file`. */
-  private async specFile(job: Job, name: string, lines: string[]): Promise<string> {
-    const dir = scratch('specs')
-    await mkdir(dir, { recursive: true })
-    const path = join(dir, `${job.id}-${name}.md`)
-    await writeFile(path, lines.join('\n'))
-    return path
-  }
-
-  private feedback(job: Job): string[] {
-    return job.log.filter((e) => e.key === 'log.round' || e.key === 'log.replan').map((e) => `- ${e.args?.detail ?? e.text}`)
-  }
-
   private async compose(job: Job, kind: Kind, ev: Evidence | null, workerState: string, alert?: { kinds: string[]; detail?: string }): Promise<string> {
     const max = config.maxRounds
     const send = `muyu orchestration send --to dispatch:${job.dispatchId} --subject "Supervisor feedback" --body "<concrete fixes>"`
@@ -889,8 +831,7 @@ export class Supervisor {
         loop: 'The worktree keeps returning to an earlier state: the worker appears to be undoing and redoing the same change. Read its output and give it a concrete direction, or stop it.',
         human: `The worker is waiting on a prompt only a human can answer (an approval or a question in its session). Tell the user, or answer it if it is within the task's authority.`,
         gone: `The worker is no longer live but has not reported. Check muyu orchestration worker-show --dispatch ${job.dispatchId}; retry it or take over.`,
-        overlap: `This task's Scope overlaps another live task in the same project: ${alert?.detail ?? ''}. Parallel edits to the same files will conflict at integration. Narrow one of the scopes (send the worker a correction), or let them run in sequence.`,
-        crossEdited: `The second reviewer (${alert?.detail ?? ''}) changed files in the worktree although it was told to only read. Inspect git -C ${job.root} diff HEAD before deciding.`
+        overlap: `This task's Scope overlaps another live task in the same project: ${alert?.detail ?? ''}. Parallel edits to the same files will conflict at integration. Narrow one of the scopes (send the worker a correction), or let them run in sequence.`
       }
       lines.push('', ...(alert?.kinds ?? []).map((k) => '- ' + said[k]))
       lines.push('', 'Reply OK once handled (it does not use a correction round). REPLAN: <what changed> if the task itself was wrong, TAKEOVER to do it yourself, BLOCKED: <reason> if it needs the user.')
@@ -947,46 +888,9 @@ export class Supervisor {
           : 'The task\'s Check commands FAILED (output above): send the failure to the worker unless the check itself is wrong.'
         : 'The task had no Check: lines, so nothing was run for you: run the relevant checks yourself before PASS.'
     )
-    const cross = config.crossReview === 'always' || (config.crossReview === 'marked' && job.crossReview)
-    if (cross && config.crossReviewAgent && !job.cross) {
-      const path = await this.specFile(job, 'review', [
-        `Second review for: ${job.id}`,
-        'Supervise: off',
-        '',
-        `You are a second, independent reviewer. Do NOT modify, create or delete any file in this worktree (${job.root}); only read and run read-only commands such as git diff and the tests.`,
-        `Review the uncommitted changes (git diff HEAD, plus untracked files) against the original task below. Report with worker_done: "PASS" or a numbered list of concrete problems with file:line and why. Do not fix anything.`,
-        '',
-        '--- Original task ---',
-        job.spec || job.title,
-        ...(this.feedback(job).length ? ['', '--- Review feedback so far ---', ...this.feedback(job)] : [])
-      ])
-      lines.push(
-        `Second review requested (${job.crossReview ? 'the task has Review: cross' : 'settings: always'}). Before PASS, start an independent reviewer from another model family and wait for its worker_done:`,
-        `  muyu orchestration worker-start --agent ${config.crossReviewAgent}${modelFlags(config.crossReviewModel, config.crossReviewEffort)} --worktree path:${job.root} --task-title "Second review: ${job.title.replace(/"/g, "'")}" --spec-file ${path}`
-      )
-    }
     lines.push('- Accept → reply PASS')
-    const canEscalate = !!config.escalateAgent && config.escalateAfterRounds > 0 && job.rounds >= config.escalateAfterRounds && !last && !job.agent.startsWith(config.escalateAgent)
     if (last) lines.push('- Not acceptable → this was the last round: reply TAKEOVER and finish it yourself.')
-    else if (canEscalate) {
-      const path = await this.specFile(job, 'escalate', [
-        `Escalation of: ${job.id}`,
-        '',
-        job.spec || job.title,
-        '',
-        '--- Context from the supervisor ---',
-        `A previous ${agentLabel(job.agent)} worker already worked on this task in this worktree for ${job.rounds} correction round(s) without passing review. Its changes are still in the worktree: read them (git diff HEAD) and continue from there, or replace them if they are wrong.`,
-        ...(this.feedback(job).length ? ['Review feedback so far:', ...this.feedback(job)] : [])
-      ])
-      const model = modelFlags(config.escalateModel, config.escalateEffort)
-      lines.push(
-        `- Needs work, and this worker has already failed ${job.rounds} round(s) → hand it to a stronger worker in the same worktree (recommended before a takeover):`,
-        `  muyu orchestration worker-start --agent ${config.escalateAgent}${model} --worktree path:${job.root} --task-title "${job.title.replace(/"/g, "'")} (escalated)" --spec-file ${path}`,
-        `  then reply ESCALATE: <one-line summary>   (uses correction round ${job.rounds + 1}/${max})`,
-        `- Or send this worker fixes (this reopens it): ${send}`,
-        `  then reply FIX: <one-line summary>   (uses correction round ${job.rounds + 1}/${max})`
-      )
-    } else {
+    else {
       lines.push(
         `- Needs work → send fixes (this reopens the worker): ${send}`,
         `  then reply FIX: <one-line summary>   (uses correction round ${job.rounds + 1}/${max})`
@@ -1058,21 +962,6 @@ export class Supervisor {
         job.lastFingerprint = null
         this.watch(job)
         this.note(job, 'log.round', { round: job.rounds, max: config.maxRounds, detail })
-        return
-      case 'ESCALATE':
-        if (job.rounds >= config.maxRounds) return toTakeover()
-        job.rounds++
-        job.escalations++
-        // The worker that failed is the one before the hand-off (already swapped if it is linked).
-        bump(this.ledger, job.escalationAttached ? job.prevAgent ?? job.agent : job.agent, { rounds: 1, escalations: 1 })
-        // If the stronger worker is already linked, the job is running again; otherwise wait for it.
-        if (job.escalationAttached) job.escalationAttached = false
-        else {
-          job.escalating = true
-          job.phase = 'working'
-          job.lastFingerprint = null
-        }
-        this.note(job, 'log.escalate', { round: job.rounds, max: config.maxRounds, detail })
         return
       case 'REPLAN': {
         // A corrected task may come with a new `Scope:` line.

@@ -15,7 +15,6 @@ export type Stats = {
   finished: number
   firstPass: number
   rounds: number
-  escalations: number
   takeovers: number
   replans: number
   mismatches: number
@@ -28,7 +27,7 @@ export type Ledger = { lessons: Lesson[]; stats: Record<string, Stats> }
 
 export const emptyLedger = (): Ledger => ({ lessons: [], stats: {} })
 export const emptyStats = (): Stats => ({
-  finished: 0, firstPass: 0, rounds: 0, escalations: 0, takeovers: 0, replans: 0, mismatches: 0, stalls: 0, gateFailures: 0, durationMs: 0
+  finished: 0, firstPass: 0, rounds: 0, takeovers: 0, replans: 0, mismatches: 0, stalls: 0, gateFailures: 0, durationMs: 0
 })
 
 const normal = (text: string) => text.toLowerCase().replace(/[\s。．.!！]+$/g, '').replace(/\s+/g, ' ').trim()
@@ -63,7 +62,7 @@ export function lessonsFor(ledger: Ledger, repo: string, max = 8): Lesson[] {
 
 export function bump(ledger: Ledger, agent: string, change: Partial<Stats>): void {
   const s = (ledger.stats[agent] ??= emptyStats())
-  for (const [key, value] of Object.entries(change) as [keyof Stats, number][]) s[key] += value
+  for (const [key, value] of Object.entries(change) as [keyof Stats, number][]) s[key] = (s[key] ?? 0) + value
 }
 
 /** `LESSON: …` (or 教训/经验：…) anywhere in a verdict reply; one per line. */

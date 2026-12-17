@@ -65,7 +65,7 @@ export default defineCheck({
           { id: 'l2', repo: 'repo', repoName: 'demo', text: 'Round money through a decimal-safe step; test 1.005 and 0.1+0.2.', source: 'coordinator', count: 1, firstAt: now, lastAt: now }
         ],
         stats: {
-          'dsh/["deepseek-official","deepseek-flash"]': { finished: 5, firstPass: 3, rounds: 4, escalations: 1, takeovers: 0, replans: 1, mismatches: 2, stalls: 1, gateFailures: 1, durationMs: 1500000 }
+          'dsh/["deepseek-official","deepseek-flash"]': { finished: 5, firstPass: 3, rounds: 4, takeovers: 0, replans: 1, mismatches: 2, stalls: 1, gateFailures: 1, durationMs: 1500000 }
         }
       }
     }

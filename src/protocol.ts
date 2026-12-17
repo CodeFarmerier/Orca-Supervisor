@@ -19,7 +19,6 @@ export type JobView = {
   scope: string[]
   phase: 'working' | 'review' | 'passed' | 'takeover' | 'closed'
   rounds: number
-  escalations: number
   dispatchId: string
   dispatchCount: number
   startedAt: number
@@ -35,7 +34,6 @@ export type JobView = {
   needsYou: boolean
   blocked: string | null
   humanWait: boolean
-  cross: { done: boolean; edited: boolean } | null
   log: { at: number; text: string; key?: string; args?: Record<string, string | number> }[]
 }
 
@@ -47,10 +45,8 @@ export type SupervisorView = {
     maxRounds: number
     agents: string
     stallMinutes: number
-    escalateAgent: string
-    crossReviewAgent: string
-    escalateAfterRounds: number
-    crossReview: 'off' | 'marked' | 'always'
+    /** `dsh` or `codex · gpt-6.2-astra · high`: who the coordinator starts as a worker. */
+    worker: string
   }
   jobs: JobView[]
   lessons: LessonView[]
@@ -63,7 +59,6 @@ export type StatsView = {
   finished: number
   firstPass: number
   rounds: number
-  escalations: number
   takeovers: number
   replans: number
   mismatches: number

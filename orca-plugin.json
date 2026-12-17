@@ -2,9 +2,9 @@
   "manifestVersion": 2,
   "id": "muyu-supervisor",
   "name": "Muyu Supervisor",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "repository": "https://github.com/CodeFarmerier/Orca-Supervisor",
-  "description": "监督 Muyu 编排 Worker：执行中审查改动、运行任务的检查命令、发出停滞提醒、统计纠偏轮次、升级到更强的 Worker，并在达到上限时由主控接管。 Supervises Muyu orchestration workers: reviews their changes while they work, runs the task's checks, raises stall alerts, counts correction rounds, escalates to a stronger worker and calls a takeover at the limit.",
+  "description": "由派发 Worker 的会话监督 Muyu 编排 Worker：执行中审查改动、运行任务的检查命令、发出停滞提醒、统计纠偏轮次，达到上限时由该会话接管。在设置中选择干活的 Agent 和模型。 Lets the chat that starts Muyu orchestration workers supervise them: reviews their changes while they work, runs the task's checks, raises stall alerts, counts correction rounds and has the chat take over at the limit. Choose the worker agent and model in the settings.",
   "engines": {
     "orca": ">=1.4.248"
   },
@@ -53,6 +53,45 @@
         "default": true
       },
       {
+        "key": "workerAgent",
+        "title": "干活的 Worker Agent · Worker agent",
+        "description": "主控派发任务时启动的 Muyu Agent ID，如 dsh（DeepSeek）、codex、claude。插件把它写入 ~/.muyu-supervisor/worker-flags，主控的派发命令从那里读取。 Muyu agent id the coordinator starts to do the work, such as dsh (DeepSeek), codex or claude. The plugin writes it to ~/.muyu-supervisor/worker-flags, which the coordinator's dispatch command reads.",
+        "type": "string",
+        "default": "dsh",
+        "placeholder": "dsh"
+      },
+      {
+        "key": "workerModel",
+        "title": "Worker 模型 · Worker model",
+        "description": "可选，通过 --model 传入的模型 ID。留空则用该 Agent 自己的默认模型。只对支持 --model 的 Agent 有效（Claude、Codex、Cursor 等）；dsh 始终使用它自己的 DeepSeek 配置。 Optional model id passed with --model. Empty uses the agent's own default. Only for agents that accept --model (Claude, Codex, Cursor and others); dsh always uses its own DeepSeek configuration.",
+        "type": "string",
+        "default": "",
+        "placeholder": "gpt-6.2-astra"
+      },
+      {
+        "key": "workerEffort",
+        "title": "Worker 推理强度 · Worker effort",
+        "description": "通过 --effort 传入的推理强度（需要先填写上面的模型）。 Reasoning effort passed with --effort (needs a model above).",
+        "type": "string",
+        "default": "",
+        "enum": [
+          "",
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max"
+        ],
+        "enumLabels": [
+          "Agent 默认 · Agent default",
+          "低 · low",
+          "中 · medium",
+          "高 · high",
+          "很高 · xhigh",
+          "最高 · max"
+        ]
+      },
+      {
         "key": "reviewIntervalSeconds",
         "title": "进度审查最短间隔（秒） · Minimum seconds between progress reviews",
         "description": "按功能计。检查失败（范围、HEAD、冲突）时立即发送。 Per feature. A failing check (scope, HEAD, conflicts) is reported at once.",
@@ -64,7 +103,7 @@
       {
         "key": "maxRounds",
         "title": "接管前的纠偏轮次 · Correction rounds before takeover",
-        "description": "纠偏（FIX 或 ESCALATE）达到这么多轮后，由主控接管该功能。 After this many FIX or ESCALATE rounds the coordinator takes the feature over.",
+        "description": "纠偏（FIX）达到这么多轮后，由主控（派发 Worker 的会话）接管该功能。 After this many FIX rounds the coordinator (the chat that started the worker) takes the feature over.",
         "type": "integer",
         "default": 3,
         "minimum": 1,
@@ -86,110 +125,6 @@
         "default": 10,
         "minimum": 1,
         "maximum": 240
-      },
-      {
-        "key": "escalateAgent",
-        "title": "升级用的更强 Worker · Stronger worker for escalation",
-        "description": "主控接管之前，把屡次失败的任务交给这个 Muyu Agent（如 codex、claude）。留空则不升级。 Muyu agent id the coordinator is told to hand a failing task to before taking it over, such as codex or claude. Empty turns escalation off.",
-        "type": "string",
-        "default": "codex",
-        "placeholder": "codex"
-      },
-      {
-        "key": "escalateModel",
-        "title": "更强 Worker 的模型 · Model for the stronger worker",
-        "description": "可选，通过 --model 传入的模型 ID。留空则用该 Agent 的默认模型。 Optional model id passed with --model. Empty uses the agent's default.",
-        "type": "string",
-        "default": "gpt-6.2-astra",
-        "placeholder": "gpt-6.2-astra"
-      },
-      {
-        "key": "escalateEffort",
-        "title": "更强 Worker 的推理强度 · Effort for the stronger worker",
-        "description": "通过 --effort 传入的推理强度（需要先填写上面的模型）。 Reasoning effort passed with --effort (needs a model above).",
-        "type": "string",
-        "default": "high",
-        "enum": [
-          "",
-          "low",
-          "medium",
-          "high",
-          "xhigh",
-          "max"
-        ],
-        "enumLabels": [
-          "Agent 默认 · Agent default",
-          "低 low · low",
-          "中 medium · medium",
-          "高 high · high",
-          "很高 xhigh · xhigh",
-          "最高 max · max"
-        ]
-      },
-      {
-        "key": "escalateAfterRounds",
-        "title": "多少轮后提供升级 · Offer escalation after (rounds)",
-        "description": "Worker 用掉这么多轮纠偏后，交付审查才提供升级选项。0 表示关闭。 Correction rounds a worker must have used before escalation is offered. 0 turns it off.",
-        "type": "integer",
-        "default": 2,
-        "minimum": 0,
-        "maximum": 10
-      },
-      {
-        "key": "crossReview",
-        "title": "第二审查 · Second reviewer",
-        "description": "验收通过前请另一家模型独立审查：只对带 `Review: cross` 的任务、所有任务，或从不。 Ask for an independent reviewer from another model family before PASS: only for tasks with a line `Review: cross`, for every task, or never.",
-        "type": "string",
-        "default": "marked",
-        "enum": [
-          "marked",
-          "always",
-          "off"
-        ],
-        "enumLabels": [
-          "带 Review: cross 的任务 · Tasks marked Review: cross",
-          "所有任务 · Every task",
-          "关闭 · Off"
-        ]
-      },
-      {
-        "key": "crossReviewAgent",
-        "title": "第二审查 Agent · Second reviewer agent",
-        "description": "第二审查者的 Muyu Agent ID，最好与 Worker 不是同一家模型。 Muyu agent id of the second reviewer, ideally from another model family than the workers.",
-        "type": "string",
-        "default": "codex",
-        "placeholder": "codex"
-      },
-      {
-        "key": "crossReviewModel",
-        "title": "第二审查模型 · Second reviewer model",
-        "description": "可选，通过 --model 传入的模型 ID。留空则用该 Agent 的默认模型。 Optional model id passed with --model. Empty uses the agent's default.",
-        "type": "string",
-        "default": "gpt-6.2-astra",
-        "placeholder": "gpt-6.2-astra"
-      },
-      {
-        "key": "crossReviewEffort",
-        "title": "第二审查推理强度 · Second reviewer effort",
-        "description": "通过 --effort 传入的推理强度（需要先填写上面的模型）。 Reasoning effort passed with --effort (needs a model above).",
-        "type": "string",
-        "default": "high",
-        "enum": [
-          "",
-          "low",
-          "medium",
-          "high",
-          "xhigh",
-          "max"
-        ],
-        "enumLabels": [
-          "Agent 默认 · Agent default",
-          "低 low · low",
-          "中 medium · medium",
-          "高 high · high",
-          "很高 xhigh · xhigh",
-          "最高 max · max"
-        ]
       },
       {
         "key": "checkTimeoutMinutes",
