@@ -26,6 +26,14 @@ uninstall it and install again with `@main` (reinstalling the same content keeps
 Muyu prints the permissions it would grant (agent status, workspaces, plugin storage and settings,
 notifications) and the command to re-run with `--approve <fingerprint>`.
 
+### Coordinator instructions
+
+The plugin only reviews; the coordinator chat follows written instructions for splitting work, dispatching
+workers and replying to review mail. [`docs/AGENTS.md`](docs/AGENTS.md) is the set used with this plugin
+(in Chinese). Put it where your agents read global instructions, for example `~/.codex/AGENTS.md` for
+Codex, with `~/.claude/CLAUDE.md` linked to the same file for Claude. A project's own `AGENTS.md` /
+`CLAUDE.md` takes precedence where it is more specific.
+
 ## How it works
 
 ```
