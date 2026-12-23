@@ -162,6 +162,7 @@ export class Supervisor {
     for (const job of this.state.jobs) this.upgrade(job)
     const ledger = (await this.orca.storage.get('ledger')) as Ledger | null
     if (ledger?.lessons) this.ledger = ledger
+    this.closeReplaced()
     const locale = await this.orca.storage.get('locale')
     if (typeof locale === 'string') this.lang = langOf(locale)
     await this.loadSettings()
@@ -717,12 +718,26 @@ export class Supervisor {
       await saveCopies(root, copiesOf(job), baseline.files.map(([f]) => f)).catch((e) => this.orca.log(`copies: ${e.message}`))
     }
     this.state.jobs.push(job)
+    this.closeReplaced()
     this.note(job, 'log.supervising', { title, root, scope: spec.scope.join(', ') })
     if (spec.checks.length) this.note(job, 'log.checksPlanned', { n: spec.checks.length })
     this.watch(job)
     await this.sendLessons(job)
     await this.overlapAlert(job)
     return job
+  }
+
+  /**
+   * A later worker in the same worktree replaces an earlier one (the coordinator stopped it and started
+   * again): otherwise the old job keeps reviewing the new worker's changes. Also run on load, for jobs
+   * saved before this rule.
+   */
+  private closeReplaced(): void {
+    for (const old of this.state.jobs) {
+      if (!active(old)) continue
+      const next = this.state.jobs.find((j) => j !== old && j.root === old.root && j.startedAt > old.startedAt)
+      if (next) this.close(old, 'closed', 'log.replaced', { dispatch: next.dispatchId })
+    }
   }
 
   /** Tell a new worker what reviews in this project keep finding, at no cost to the coordinator. */
@@ -1144,8 +1159,8 @@ export class Supervisor {
     }
   }
 
-  private close(job: Job, phase: 'passed' | 'closed', why: 'log.forgotten' | 'log.accepted' | 'log.takeoverDone'): void {
-    if (why !== 'log.forgotten') {
+  private close(job: Job, phase: 'passed' | 'closed', why: 'log.forgotten' | 'log.accepted' | 'log.takeoverDone' | 'log.replaced', args?: Args): void {
+    if (why !== 'log.forgotten' && why !== 'log.replaced') {
       bump(this.ledger, job.agent, {
         finished: 1,
         firstPass: phase === 'passed' && job.rounds === 0 ? 1 : 0,
@@ -1157,7 +1172,7 @@ export class Supervisor {
     job.pending = null
     job.blocked = undefined
     job.humanWait = false
-    this.note(job, why)
+    this.note(job, why, args)
     this.unwatchIfIdle(job.root)
     void dropCopies(copiesOf(job))
   }
