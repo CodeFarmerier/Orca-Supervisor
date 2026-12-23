@@ -167,7 +167,7 @@ export class Supervisor {
     for (const job of this.state.jobs) this.upgrade(job)
     const ledger = (await this.orca.storage.get('ledger')) as Ledger | null
     if (ledger?.lessons) this.ledger = ledger
-    this.closeReplaced()
+    if (this.closeReplaced()) await this.save()
     const locale = await this.orca.storage.get('locale')
     if (typeof locale === 'string') this.lang = langOf(locale)
     await this.loadSettings()
@@ -737,12 +737,16 @@ export class Supervisor {
    * again): otherwise the old job keeps reviewing the new worker's changes. Also run on load, for jobs
    * saved before this rule.
    */
-  private closeReplaced(): void {
+  private closeReplaced(): boolean {
+    let closed = false
     for (const old of this.state.jobs) {
       if (!active(old)) continue
       const next = this.state.jobs.find((j) => j !== old && j.root === old.root && j.startedAt > old.startedAt)
-      if (next) this.close(old, 'closed', 'log.replaced', { dispatch: next.dispatchId })
+      if (!next) continue
+      this.close(old, 'closed', 'log.replaced', { dispatch: next.dispatchId })
+      closed = true
     }
+    return closed
   }
 
   /** Tell a new worker what reviews in this project keep finding, at no cost to the coordinator. */
@@ -812,7 +816,8 @@ export class Supervisor {
     if (job.pending.kind !== 'takeover' && job.remindedSeq !== job.pending.seq && age >= config.remindAfterMs) {
       job.remindedSeq = job.pending.seq
       await this.remind(job).catch((error) => this.orca.log(`reminder: ${error?.message ?? error}`))
-      this.changed()
+      // Saved, or a restart would remind again.
+      await this.save()
     }
     if (job.staleNotified === job.pending.seq || age < config.pendingTimeoutMs) return
     job.staleNotified = job.pending.seq

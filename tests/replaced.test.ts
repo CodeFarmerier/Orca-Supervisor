@@ -44,7 +44,8 @@ test('a later worker in the same worktree replaces the old job, also for saved j
     s2.watch = () => {}
     const saved = (id: string, phase: string, startedAt: number) => ({ ...JSON.parse(JSON.stringify(first)), id, dispatchId: id, phase, startedAt, pending: null, log: [] })
     const store: Record<string, unknown> = { state: { handle: null, jobs: [saved('ctx_old', 'working', 1), saved('ctx_new', 'passed', 2)] } }
-    s2.orca.storage = { get: async (k: string) => store[k] ?? null, set: () => {} }
+    let savedJobs: any[] = []
+    s2.orca.storage = { get: async (k: string) => store[k] ?? null, set: (k: string, v: any) => { if (k === 'state') savedJobs = v.jobs } }
     s2.orca.settings = { get: async () => ({ enabled: false }), onDidChange: () => {} }
     s2.orca.events = { on: () => {} }
     s2.loadSettings = async () => {}
@@ -52,6 +53,7 @@ test('a later worker in the same worktree replaces the old job, also for saved j
     await s2.start()
     s2.stop()
     assert.deepEqual(s2.state.jobs.map((j: any) => j.phase), ['closed', 'passed'])
+    assert.deepEqual(savedJobs.map((j: any) => j.phase), ['closed', 'passed'], 'saved at once, so it is not closed again after a restart')
   } finally {
     rmSync(root, { recursive: true, force: true })
     rmSync(other, { recursive: true, force: true })
