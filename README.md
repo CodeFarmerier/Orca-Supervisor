@@ -103,7 +103,10 @@ plugin links it to the same feature and keeps counting.
   **Stop tracking**. Then finished features, lessons (with delete) and metrics (with reset).
 - **Status bar**: `Supervising N`; amber while a review waits, red when something needs you or a takeover
   runs. Pressing it shows a summary. Palette: *Show status*, *Pause or resume*.
-- **Desktop notifications**: a worker waiting on a human, BLOCKED, a review unanswered for a long time, a
+- **Unanswered reviews**: after 5 minutes the coordinator gets one reminder (with the same `[sup id#n]` tag,
+  so a reply to either counts); after 10 minutes the feature moves to *Needs you* and you are notified.
+  A takeover is not reminded.
+- **Desktop notifications**: a worker waiting on a human, BLOCKED, a review unanswered for 10 minutes, a
   takeover.
 - **Settings → Muyu Supervisor**: on/off, who does the work, who supervises, direction-check delay, correction
   rounds, stall minutes, check timeout, notifications.

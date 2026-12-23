@@ -36,6 +36,9 @@ export const config = {
   checkTimeoutMs: 10 * 60_000,
   tickMs: 20_000,
   inboxPollMs: 5_000,
+  /** An unanswered review: the coordinator gets one reminder after this long … */
+  remindAfterMs: 5 * 60_000,
+  /** … and the user a notification after this long. */
   pendingTimeoutMs: 10 * 60_000,
   maxRuns: 20,
   /** Every this many mid-work FIX replies, ask the coordinator whether the worker is converging. */
@@ -93,6 +96,8 @@ export type Job = {
   forceReview?: boolean
   /** Pending review seq for which the "no answer" notification went out. */
   staleNotified?: number
+  /** Pending review seq for which the coordinator was reminded. */
+  remindedSeq?: number
   /** FIX replies to progress reviews and alerts: steering mid-work, which uses no round. */
   steers?: number
   /** The failing checks in the last review mail; only a new failure is mailed mid-work. */
@@ -642,7 +647,7 @@ export class Supervisor {
           await this.watchdog(job, row)
         }
       }
-      this.staleCheck(job)
+      await this.staleCheck(job)
     }
     if (changed) await this.save()
   }
@@ -797,13 +802,37 @@ export class Supervisor {
     await this.saveLedger()
   }
 
-  /** Notify the user once when the coordinator has not answered a review for a long time. */
-  private staleCheck(job: Job): void {
-    if (!active(job) || !job.pending || job.staleNotified === job.pending.seq) return
-    if (Date.now() - job.pending.sentAt < config.pendingTimeoutMs) return
+  /**
+   * An unanswered review: remind the coordinator once (it may have acted on the mail and not replied),
+   * then notify the user. A takeover is not reminded: DONE comes when the work is done.
+   */
+  private async staleCheck(job: Job): Promise<void> {
+    if (!active(job) || !job.pending) return
+    const age = Date.now() - job.pending.sentAt
+    if (job.pending.kind !== 'takeover' && job.remindedSeq !== job.pending.seq && age >= config.remindAfterMs) {
+      job.remindedSeq = job.pending.seq
+      await this.remind(job).catch((error) => this.orca.log(`reminder: ${error?.message ?? error}`))
+      this.changed()
+    }
+    if (job.staleNotified === job.pending.seq || age < config.pendingTimeoutMs) return
     job.staleNotified = job.pending.seq
     this.notify('notif.stale', 'notif.staleBody', { title: job.title, seq: job.pending.seq })
     this.changed()
+  }
+
+  /** Same `[sup id#seq]` tag as the review, so a reply to either answers it. */
+  private async remind(job: Job): Promise<void> {
+    const { seq, kind, messageId, sentAt } = job.pending!
+    const label = kind === 'progress' ? 'Progress review' : kind === 'delivery' ? 'Delivery review' : 'Attention'
+    const minutes = Math.max(1, Math.round((Date.now() - sentAt) / 60_000))
+    const body = [
+      `${label} #${seq} for "${job.title}" was sent ${minutes} minutes ago and has no reply yet; the supervisor is waiting for it.`,
+      'If you have already acted on it (for example sent the worker fixes), reply now with the verdict.',
+      `Reply once, to the review${messageId ? ` (muyu orchestration reply --id ${messageId} --body "...")` : ''} or to this mail, starting with OK, PASS, FIX, REPLAN, TAKEOVER or BLOCKED.`
+    ].join('\n')
+    const handle = await this.ensureHandle(job.root)
+    await muyu(['orchestration', 'send', '--from', handle, '--to', `run:${job.runId}`, '--type', 'question', '--subject', `[sup ${job.id}#${seq}] Reminder: ${label}: ${job.title}`, '--body', body])
+    this.note(job, 'log.reminded', { seq })
   }
 
   // ---- reviews ----
