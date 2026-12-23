@@ -47,3 +47,18 @@ test('empty supervisor means this chat; a typed model outside the catalog stays 
   await p.select({ label: 'Who supervises' }, 'gpt-6.2-astra')
   assert.equal(host.data().settings.supervisor, 'gpt-6.2-astra')
 })
+
+test('a dropdown saves at once and says so; Save appears only for typed fields', async () => {
+  const { p, host } = await open({ worker: 'dsh' })
+  assert.equal(p.find({ type: 'Button', text: 'Save' }), null, 'nothing typed: no Save button')
+  await p.select({ label: 'Who does the work' }, 'gpt-6.2-astra')
+  assert.equal(host.data().settings.worker, 'gpt-6.2-astra')
+  assert.ok(p.find({ text: 'Saved.' }), 'the change is confirmed')
+  await p.type({ label: 'Minutes before the direction check' }, '5', { replace: true })
+  assert.equal(p.find({ text: 'Saved.' }), null)
+  await p.press({ type: 'Button', text: 'Save' })
+  assert.equal(host.data().settings.earlyReviewMinutes, 5)
+  assert.ok(p.find({ text: 'Saved.' }))
+  assert.equal(p.find({ type: 'Button', text: 'Save' }), null)
+  assert.deepEqual(p.errors, [])
+})

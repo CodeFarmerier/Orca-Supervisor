@@ -40,6 +40,8 @@ const values = atom<Record<string, unknown> | null>(null)
 const drafts = atom<Record<string, string>>({})
 const fieldErrors = atom<Record<string, string>>({})
 const saved = atom(false)
+/** The dropdown or switch that just saved itself, to confirm it next to the field. */
+const justSaved = atom<string | null>(null)
 /** Muyu's model catalog; empty when it cannot be read, and the role settings fall back to text fields. */
 const models = atom<ModelOption[]>([])
 const error = atom<string | null>(null)
@@ -68,6 +70,18 @@ async function loadSettings(): Promise<void> {
 }
 
 /** Save edited text fields; integers are checked against the setting's range first. */
+/** Dropdowns and switches save as soon as they change; confirm it beside the field. */
+async function saveNow(key: string, value: unknown): Promise<void> {
+  try {
+    await settings.set(key, value as never)
+    update(fieldErrors, (e) => Object.fromEntries(Object.entries(e).filter(([k]) => k !== key)))
+    set(justSaved, key)
+  } catch (e) {
+    update(fieldErrors, (errs) => ({ ...errs, [key]: (e as Error).message }))
+    set(justSaved, null)
+  }
+}
+
 async function saveDrafts(): Promise<void> {
   const errors: Record<string, string> = {}
   for (const [key, raw] of Object.entries(read(drafts))) {
@@ -89,6 +103,7 @@ async function saveDrafts(): Promise<void> {
     }
   }
   set(fieldErrors, errors)
+  set(justSaved, null)
   update(drafts, (d) => Object.fromEntries(Object.entries(d).filter(([key]) => errors[key])))
   set(saved, !Object.keys(errors).length)
   await loadSettings()
@@ -307,7 +322,7 @@ function ModelPicker({ meta, value }: { meta: SettingMeta; value: string }) {
   ]
   const title = tr(`set.${meta.key}.title`)
   return (
-    <Field label={title} description={tr(`set.${meta.key}.desc`)}>
+    <Field label={title} description={tr(`set.${meta.key}.desc`)} error={read(fieldErrors)[meta.key]}>
       <Stack gap="xs">
         <Select
           label={title}
@@ -315,19 +330,24 @@ function ModelPicker({ meta, value }: { meta: SettingMeta; value: string }) {
           value={toOption(first)}
           options={choices}
           // Efforts differ between models: a new model starts at its default.
-          onChange={(v) => void settings.set(meta.key, fromOption(v))}
+          onChange={(v) => void saveNow(meta.key, fromOption(v))}
         />
         {picked?.efforts.length ? (
           <Select
             label={tr('set.effort')}
             value={toOption(effort)}
             options={[{ value: DEFAULT_OPTION, label: tr('opt.default') }, ...picked.efforts.map((e) => ({ value: e.value, label: effortLabel(e) }))]}
-            onChange={(v) => void settings.set(meta.key, fromOption(v) ? `${first} ${fromOption(v)}` : first)}
+            onChange={(v) => void saveNow(meta.key, fromOption(v) ? `${first} ${fromOption(v)}` : first)}
           />
         ) : null}
+        <SavedNote field={meta.key} />
       </Stack>
     </Field>
   )
+}
+
+function SavedNote({ field }: { field: string }) {
+  return read(justSaved) === field ? <Text size="xs" tone="success">{tr('settings.saved')}</Text> : null
 }
 
 function SettingsForm() {
@@ -346,22 +366,26 @@ function SettingsForm() {
           if (s.type === 'boolean') {
             return (
               <Stack gap="xs">
-                <Switch label={title} checked={(current[s.key] ?? s.default) !== false} onChange={(on) => void settings.set(s.key, on)} />
+                <Switch label={title} checked={(current[s.key] ?? s.default) !== false} onChange={(on) => void saveNow(s.key, on)} />
                 <Text size="xs" muted>{desc}</Text>
+                <SavedNote field={s.key} />
               </Stack>
             )
           }
           if (s.models && read(models).length) return <ModelPicker meta={s} value={String(current[s.key] ?? s.default)} />
           if (s.enum) {
             return (
-              <Field label={title} description={desc}>
-                <Select
-                  label={title}
-                  labelHidden
-                  value={toOption(String(current[s.key] ?? s.default))}
-                  options={s.enum.map((v) => ({ value: toOption(v), label: tr(optionKey(s.key, v)) }))}
-                  onChange={(v) => void settings.set(s.key, fromOption(v))}
-                />
+              <Field label={title} description={desc} error={errors[s.key]}>
+                <Stack gap="xs">
+                  <Select
+                    label={title}
+                    labelHidden
+                    value={toOption(String(current[s.key] ?? s.default))}
+                    options={s.enum.map((v) => ({ value: toOption(v), label: tr(optionKey(s.key, v)) }))}
+                    onChange={(v) => void saveNow(s.key, fromOption(v))}
+                  />
+                  <SavedNote field={s.key} />
+                </Stack>
               </Field>
             )
           }
@@ -375,6 +399,7 @@ function SettingsForm() {
                 invalid={!!errors[s.key]}
                 onChange={(v) => {
                   set(saved, false)
+                  set(justSaved, null)
                   update(drafts, (d) => ({ ...d, [s.key]: v }))
                 }}
                 onSubmit={() => void saveDrafts()}
@@ -382,12 +407,16 @@ function SettingsForm() {
             </Field>
           )
         })}
-        <Row gap="sm" align="center">
-          <Button size="sm" icon="check" disabled={!dirty} onPress={() => saveDrafts()}>
-            {tr('btn.save')}
-          </Button>
-          {read(saved) && !dirty ? <Text size="xs" tone="success">{tr('settings.saved')}</Text> : null}
-        </Row>
+        {/* Only typed fields wait for Save; dropdowns and switches have already saved. */}
+        {dirty ? (
+          <Row gap="sm" align="center">
+            <Button size="sm" icon="check" onPress={() => saveDrafts()}>
+              {tr('btn.save')}
+            </Button>
+          </Row>
+        ) : read(saved) ? (
+          <Text size="xs" tone="success">{tr('settings.saved')}</Text>
+        ) : null}
       </Stack>
     </Collapsible>
   )

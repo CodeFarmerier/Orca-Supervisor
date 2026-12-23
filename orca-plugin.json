@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "id": "muyu-supervisor",
   "name": "Muyu Supervisor",
-  "version": "0.8.6",
+  "version": "0.8.7",
   "repository": "https://github.com/CodeFarmerier/Orca-Supervisor",
   "description": "由派发 Worker 的会话监督 Muyu 编排 Worker：执行中审查改动、运行任务的检查命令、发出停滞提醒、统计纠偏轮次，达到上限时由该会话接管。在设置中选择干活的 Agent 和模型。 Lets the chat that starts Muyu orchestration workers supervise them: reviews their changes while they work, runs the task's checks, raises stall alerts, counts correction rounds and has the chat take over at the limit. Choose the worker agent and model in the settings.",
   "engines": {
